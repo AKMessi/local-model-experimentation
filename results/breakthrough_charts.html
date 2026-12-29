@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-sans, system-ui, sans-serif); color: var(--foreground); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 8px);
+    padding: 14px 16px;
+  }
+  .panel-full { grid-column: 1 / -1; }
+  .title { font-size: 13px; font-weight: 600; margin-bottom: 2px; color: var(--foreground); }
+  .sub { font-size: 11px; color: var(--muted-foreground); margin-bottom: 10px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 640px) { .kpi-row { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 8px);
+    padding: 10px 12px;
+  }
+  .kpi-val { font-family: var(--font-mono, monospace); font-size: 18px; font-weight: 700; color: var(--foreground); }
+  .kpi-lbl { font-size: 11px; color: var(--muted-foreground); margin-top: 2px; }
+  .kpi-sub { font-size: 10px; color: var(--chart-2, #10b981); margin-top: 2px; font-family: var(--font-mono, monospace); }
+  svg { width: 100%; display: block; overflow: visible; }
+  .axis-txt { font-size: 10px; fill: var(--muted-foreground); font-family: var(--font-mono, monospace); }
+  .bar-lbl { font-size: 10.5px; fill: var(--foreground); font-weight: 600; font-family: var(--font-mono, monospace); }
+  .row-lbl { font-size: 10.5px; fill: var(--foreground); }
+  .grid-line { stroke: var(--border); stroke-dasharray: 2,3; stroke-width: 1; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 10.5px; color: var(--muted-foreground); margin-top: 6px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+  <div class="kpi-row">
+    <div class="kpi">
+      <div class="kpi-val">11.20 t/s</div>
+      <div class="kpi-lbl">55.5B Qwen4 Peak Decode</div>
+      <div class="kpi-sub">3.3x vs Stock RX 6400 -cmoe</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val">18.6x</div>
+      <div class="kpi-lbl">PCIe 3.0 x4 Reduction</div>
+      <div class="kpi-sub">12.1 -> 0.65 MiB/tok (CRF=12)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val">90% / 70%</div>
+      <div class="kpi-lbl">Muse-30B / Qwen4-55B</div>
+      <div class="kpi-sub">vs 60% Nanbeige4.3-3B Core-10</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val">28.5 t/s</div>
+      <div class="kpi-lbl">10.6K Context Prefill</div>
+      <div class="kpi-sub">3B collapsed to 4.45 t/s</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- Panel 1: 55.5B Engineering Progression -->
+    <div class="panel">
+      <div class="title">55.5B Qwen4-35B-A3B Speed Progression (tok/s)</div>
+      <div class="sub">RX 6400 4GB + Vega 8 + 16GB RAM + C: NVMe Engram (prose_short)</div>
+      <svg viewBox="0 0 360 190" height="190">
+        <line x1="125" y1="10" x2="125" y2="170" stroke="var(--border)" />
+        <line x1="205" y1="10" x2="205" y2="170" class="grid-line" />
+        <line x1="285" y1="10" x2="285" y2="170" class="grid-line" />
+        <text x="125" y="184" class="axis-txt" text-anchor="middle">0</text>
+        <text x="205" y="184" class="axis-txt" text-anchor="middle">5</text>
+        <text x="285" y="184" class="axis-txt" text-anchor="middle">10</text>
+        <text x="325" y="184" class="axis-txt" text-anchor="middle">12.5</text>
+
+        <!-- Stock RX6400 cmoe: 4.43 -->
+        <text x="120" y="29" class="row-lbl" text-anchor="end">Stock RX6400 -cmoe</text>
+        <rect x="125" y="17" width="70.9" height="17" rx="3" fill="var(--chart-4)" opacity="0.85" />
+        <text x="201" y="29" class="bar-lbl">4.43</text>
+
+        <!-- Static Spilled Hot-Spine: 5.89 -->
+        <text x="120" y="55" class="row-lbl" text-anchor="end">Spilled Hot-Spine</text>
+        <rect x="125" y="43" width="94.2" height="17" rx="3" fill="var(--chart-5)" opacity="0.85" />
+        <text x="224" y="55" class="bar-lbl">5.89</text>
+
+        <!-- Pure Vega 8: 8.53 -->
+        <text x="120" y="81" class="row-lbl" text-anchor="end">Pure Vega 8 (27L)</text>
+        <rect x="125" y="69" width="136.5" height="17" rx="3" fill="var(--chart-3)" opacity="0.85" />
+        <text x="266" y="81" class="bar-lbl">8.53</text>
+
+        <!-- Stock 200M Cache: 10.18 -->
+        <text x="120" y="107" class="row-lbl" text-anchor="end">Stock Cache (200M)</text>
+        <rect x="125" y="95" width="162.9" height="17" rx="3" fill="var(--chart-1)" opacity="0.7" />
+        <text x="293" y="107" class="bar-lbl">10.18</text>
+
+        <!-- Zero-Spill Hybrid 4CPU: 11.12 -->
+        <text x="120" y="133" class="row-lbl" text-anchor="end">Zero-Spill Hybrid</text>
+        <rect x="125" y="121" width="177.9" height="17" rx="3" fill="var(--chart-1)" />
+        <text x="307" y="133" class="bar-lbl">11.12</text>
+
+        <!-- Breakthrough MMV_SKIP + CRF=12: 11.20 -->
+        <text x="120" y="159" class="row-lbl" text-anchor="end" style="font-weight:700">Ours: SKIP+CRF12</text>
+        <rect x="125" y="147" width="179.2" height="17" rx="3" fill="var(--chart-2)" />
+        <text x="308" y="159" class="bar-lbl" style="fill:var(--chart-2)">11.20</text>
+      </svg>
+    </div>
+
+    <!-- Panel 2: CRF-Gating PCIe Reduction vs Speed -->
+    <div class="panel">
+      <div class="title">CRF-Gated Promotion: PCIe Uploads vs Decode</div>
+      <div class="sub">Identical 200 MiB RX 6400 Cache (33 V1 + 7 CPU, @3K lookups)</div>
+      <svg viewBox="0 0 360 190" height="190">
+        <line x1="40" y1="20" x2="320" y2="20" class="grid-line" />
+        <line x1="40" y1="65" x2="320" y2="65" class="grid-line" />
+        <line x1="40" y1="110" x2="320" y2="110" class="grid-line" />
+        <line x1="40" y1="155" x2="320" y2="155" stroke="var(--border)" />
+        <text x="35" y="24" class="axis-txt" text-anchor="end">6 GB</text>
+        <text x="35" y="69" class="axis-txt" text-anchor="end">4 GB</text>
+        <text x="35" y="114" class="axis-txt" text-anchor="end">2 GB</text>
+        <text x="35" y="159" class="axis-txt" text-anchor="end">0</text>
+
+        <!-- Bars: PCIe uploaded MiB (scale: 6500 MiB = 135px) -->
+        <!-- Stock tau=0: 6052 MiB -> 125.7px -->
+        <rect x="60" y="29.3" width="38" height="125.7" rx="3" fill="var(--chart-4)" opacity="0.8" />
+        <text x="79" y="24" class="bar-lbl" text-anchor="middle">6.05 GB</text>
+        <text x="79" y="169" class="axis-txt" text-anchor="middle">Stock</text>
+        <text x="79" y="181" class="axis-txt" text-anchor="middle">10.18 t/s</text>
+
+        <!-- CRF 1.8: 6591 MiB -> 135px -->
+        <rect x="130" y="20" width="38" height="135" rx="3" fill="var(--chart-5)" opacity="0.8" />
+        <text x="149" y="14" class="bar-lbl" text-anchor="middle">6.59 GB</text>
+        <text x="149" y="169" class="axis-txt" text-anchor="middle">CRF 1.8</text>
+        <text x="149" y="181" class="axis-txt" text-anchor="middle">9.70 t/s</text>
+
+        <!-- CRF 6.0: 2634 MiB -> 54.7px -->
+        <rect x="200" y="100.3" width="38" height="54.7" rx="3" fill="var(--chart-1)" opacity="0.9" />
+        <text x="219" y="95" class="bar-lbl" text-anchor="middle">2.63 GB</text>
+        <text x="219" y="169" class="axis-txt" text-anchor="middle">CRF 6.0</text>
+        <text x="219" y="181" class="axis-txt" text-anchor="middle">10.74 t/s</text>
+
+        <!-- CRF 12.0: 404 MiB -> 8.4px -->
+        <rect x="270" y="146.6" width="38" height="8.4" rx="2" fill="var(--chart-2)" />
+        <text x="289" y="140" class="bar-lbl" text-anchor="middle" style="fill:var(--chart-2)">0.40 GB</text>
+        <text x="289" y="169" class="axis-txt" text-anchor="middle" style="font-weight:700">CRF 12.0</text>
+        <text x="289" y="181" class="axis-txt" text-anchor="middle" style="fill:var(--chart-2);font-weight:700">11.20 t/s</text>
+      </svg>
+    </div>
+
+    <!-- Panel 3: Pareto Frontier Quality vs Speed -->
+    <div class="panel panel-full">
+      <div class="title">Quality vs. Speed Pareto Frontier (Core-10 Auto-Graded Tasks & 10.6K Long-Context)</div>
+      <div class="sub">Our 55.5B Qwen4 Breakthrough beats 3B Nanbeige4.3 on BOTH speed (11.1 vs 10.5 t/s, 88.2s vs 95.5s wall) and score (70% vs 60%), while 30B Muse-Glimmer hits 90%</div>
+      <svg viewBox="0 0 680 185" height="185">
+        <!-- Axes: X = decode tok/s (0..13), Y = Core-10 accuracy (50%..100%) -->
+        <line x1="55" y1="15" x2="650" y2="15" class="grid-line" />
+        <line x1="55" y1="48" x2="650" y2="48" class="grid-line" />
+        <line x1="55" y1="81" x2="650" y2="81" class="grid-line" />
+        <line x1="55" y1="114" x2="650" y2="114" class="grid-line" />
+        <line x1="55" y1="147" x2="650" y2="147" stroke="var(--border)" />
+        <line x1="55" y1="15" x2="55" y2="147" stroke="var(--border)" />
+
+        <text x="48" y="19" class="axis-txt" text-anchor="end">100%</text>
+        <text x="48" y="52" class="axis-txt" text-anchor="end">87.5%</text>
+        <text x="48" y="85" class="axis-txt" text-anchor="end">75%</text>
+        <text x="48" y="118" class="axis-txt" text-anchor="end">62.5%</text>
+        <text x="48" y="151" class="axis-txt" text-anchor="end">50%</text>
+
+        <text x="55" y="164" class="axis-txt" text-anchor="middle">0 t/s</text>
+        <text x="192" y="164" class="axis-txt" text-anchor="middle">3 t/s</text>
+        <text x="330" y="164" class="axis-txt" text-anchor="middle">6 t/s</text>
+        <text x="467" y="164" class="axis-txt" text-anchor="middle">9 t/s</text>
+        <text x="604" y="164" class="axis-txt" text-anchor="middle">12 t/s</text>
+        <text x="352" y="179" class="axis-txt" text-anchor="middle">Sustained Decode Throughput (tokens/sec)</text>
+
+        <!-- Pareto dashed frontier line connecting Muse-30B (2.2, 90%) -> Qwen4-55B IQ1_M (11.1, 70%) -->
+        <!-- x = 55 + tok_s * 45.77; y = 147 - (pct - 50) * 2.64 -->
+        <line x1="155.7" y1="41.4" x2="563.0" y2="94.2" stroke="var(--chart-2)" stroke-width="1.5" stroke-dasharray="5,4" opacity="0.7" />
+
+        <!-- Point 1: Muse-Glimmer-1.5-30B (2.2 t/s, 90%, 255s wall) -->
+        <circle cx="155.7" cy="41.4" r="9" fill="var(--chart-3)" stroke="var(--card)" stroke-width="2" />
+        <text x="171" y="29" class="bar-lbl">Muse-Glimmer-1.5-30B (Track 1 Oracle)</text>
+        <text x="171" y="42" class="axis-txt">90% Core-10 (100% Math, 75% Code) | 2.2 t/s | 525 tok/task</text>
+
+        <!-- Point 2: Qwen4-55B IQ1_M Breakthrough (11.1 t/s, 70%, 88.2s wall) -->
+        <circle cx="563.0" cy="94.2" r="10" fill="var(--chart-2)" stroke="var(--card)" stroke-width="2" />
+        <text x="646" y="55" class="bar-lbl" text-anchor="end" style="fill:var(--chart-2)">Qwen4-35B-A3B 55.5B UD-IQ1_M (Ours)</text>
+        <text x="646" y="68" class="axis-txt" text-anchor="end">70% Core-10 (8/12 w/ 10.6K) | 11.1 t/s | 88.2s wall (FASTEST)</text>
+
+        <!-- Point 3: Qwen4-55B IQ2_XXS (9.8 t/s, 60%, 89.5s wall) -->
+        <circle cx="503.5" cy="120.6" r="7.5" fill="var(--chart-1)" stroke="var(--card)" stroke-width="2" />
+        <text x="488" y="114" class="bar-lbl" text-anchor="end">Qwen4-55B UD-IQ2_XXS</text>
+        <text x="488" y="126" class="axis-txt" text-anchor="end">60% Core-10 (7/12, 28.5 pp @ 10.6K) | 9.8 t/s</text>
+
+        <!-- Point 4: Nanbeige4.3-3B Baseline (10.5 t/s, 60%, 95.5s wall) -->
+        <circle cx="535.6" cy="120.6" r="7" fill="var(--chart-4)" stroke="var(--card)" stroke-width="2" />
+        <text x="646" y="141" class="axis-txt" text-anchor="end">Nanbeige4.3-3B Baseline (60%, 6/12, 95.5s, 10.6K T/O)</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

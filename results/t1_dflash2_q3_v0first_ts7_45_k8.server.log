@@ -1,0 +1,150 @@
+0.00.163.583 I srv  llama_server: initializing ...
+0.00.163.605 I cmn  common_param: common_params_print_info: build 1 (fb89eb9) with GNU 16.2.0 for Windows AMD64
+0.00.163.607 I cmn  common_param: common_params_print_info: verbosity = 4 (adjust with the `-lv N` CLI arg)
+0.00.163.608 I cmn  common_param: device_info:
+0.00.164.908 I cmn  common_param:   - Vulkan0 : AMD Radeon(TM) RX 6400 (4080 MiB, 3443 MiB free)
+0.00.166.006 I cmn  common_param:   - Vulkan1 : AMD Radeon(TM) Vega 8 Graphics (8920 MiB, 8473 MiB free)
+0.00.166.012 I cmn  common_param:   - CPU     : AMD Ryzen 3 3200G with Radeon Vega Graphics     (14257 MiB, 10450 MiB free)
+0.00.200.941 I cmn  common_param: system_info: n_threads = 4 (n_threads_batch = 4) / 4 | Vulkan : CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.00.201.038 I srv          init: using 5 threads for HTTP server
+0.00.201.146 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.217.013 I srv    load_model: loading model 'F:\models\muse-glimmer-1.5\Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf'
+0.00.217.019 I srv    load_model: local path 'F:\models\muse-glimmer-1.5\Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf'
+0.00.333.583 I llama_model_loader: loaded meta data with 41 key-value pairs and 731 tensors from F:\models\muse-glimmer-1.5\Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf (version GGUF V3 (latest))
+0.00.333.641 I llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+0.00.333.648 I llama_model_loader: - kv   0:                       general.architecture str              = muse-glimmer
+0.00.333.650 I llama_model_loader: - kv   1:                               general.type str              = model
+0.00.333.655 I llama_model_loader: - kv   2:                     general.sampling.top_k i32              = 64
+0.00.333.662 I llama_model_loader: - kv   3:                     general.sampling.top_p f32              = 0.950000
+0.00.333.664 I llama_model_loader: - kv   4:                      general.sampling.temp f32              = 1.000000
+0.00.333.667 I llama_model_loader: - kv   5:                               general.name str              = Muse-Glimmer-1.5-30B
+0.00.333.669 I llama_model_loader: - kv   6:                         general.size_label str              = 28B
+0.00.333.670 I llama_model_loader: - kv   7:                            general.license str              = apache-2.0
+0.00.333.675 I llama_model_loader: - kv   8:                               general.tags arr[str,1]       = ["image-text-to-text"]
+0.00.333.677 I llama_model_loader: - kv   9:                   muse-glimmer.block_count u32              = 52
+0.00.333.679 I llama_model_loader: - kv  10:                muse-glimmer.context_length u32              = 1048576
+0.00.333.681 I llama_model_loader: - kv  11:              muse-glimmer.embedding_length u32              = 6656
+0.00.333.683 I llama_model_loader: - kv  12:           muse-glimmer.feed_forward_length u32              = 19968
+0.00.333.684 I llama_model_loader: - kv  13:          muse-glimmer.attention.head_count u32              = 32
+0.00.333.686 I llama_model_loader: - kv  14:       muse-glimmer.attention.head_count_kv u32              = 2
+0.00.333.689 I llama_model_loader: - kv  15:                muse-glimmer.rope.freq_base f32              = 500000.000000
+0.00.333.691 I llama_model_loader: - kv  16: muse-glimmer.attention.layer_norm_rms_epsilon f32              = 0.000010
+0.00.333.693 I llama_model_loader: - kv  17:          muse-glimmer.attention.key_length u32              = 128
+0.00.333.694 I llama_model_loader: - kv  18:        muse-glimmer.attention.value_length u32              = 128
+0.00.333.697 I llama_model_loader: - kv  19:       muse-glimmer.final_logit_softcapping f32              = 20.000000
+0.00.333.699 I llama_model_loader: - kv  20:                   muse-glimmer.logit_scale f32              = 0.196116
+0.00.333.701 I llama_model_loader: - kv  21:      muse-glimmer.attention.sliding_window u32              = 2048
+0.00.333.707 I llama_model_loader: - kv  22: muse-glimmer.attention.sliding_window_pattern arr[bool,52]     = [true, true, true, false, true, true,...
+0.00.333.709 I llama_model_loader: - kv  23:                       tokenizer.ggml.model str              = gpt2
+0.00.333.711 I llama_model_loader: - kv  24:                         tokenizer.ggml.pre str              = inkling2
+0.00.333.716 I llama_model_loader: - kv  25:                      tokenizer.ggml.tokens arr[str,202048]  = ["À", "Á", "õ", "ö", "÷", "ø", ...
+0.00.333.720 I llama_model_loader: - kv  26:                  tokenizer.ggml.token_type arr[i32,202048]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...
+0.00.333.725 I llama_model_loader: - kv  27:                      tokenizer.ggml.merges arr[str,439802]  = ["Ġ Ġ", "Ġ ĠĠĠ", "ĠĠ ĠĠ", "...
+0.00.333.727 I llama_model_loader: - kv  28:                tokenizer.ggml.bos_token_id u32              = 200000
+0.00.333.728 I llama_model_loader: - kv  29:                tokenizer.ggml.eos_token_id u32              = 200001
+0.00.333.730 I llama_model_loader: - kv  30:            tokenizer.ggml.padding_token_id u32              = 200018
+0.00.333.732 I llama_model_loader: - kv  31:               tokenizer.ggml.add_bos_token bool             = true
+0.00.333.734 I llama_model_loader: - kv  32:               tokenizer.ggml.add_sep_token bool             = false
+0.00.333.744 I llama_model_loader: - kv  33:                    tokenizer.chat_template str              = {%- set tools = tools | default(none)...
+0.00.333.746 I llama_model_loader: - kv  34:                tokenizer.ggml.eot_token_id u32              = 200008
+0.00.333.747 I llama_model_loader: - kv  35:               general.quantization_version u32              = 2
+0.00.333.749 I llama_model_loader: - kv  36:                          general.file_type u32              = 19
+0.00.333.751 I llama_model_loader: - kv  37:                      quantize.imatrix.file str              = imatrix_g15.gguf
+0.00.333.753 I llama_model_loader: - kv  38:                   quantize.imatrix.dataset str              = calib_g15.txt
+0.00.333.755 I llama_model_loader: - kv  39:             quantize.imatrix.entries_count u32              = 417
+0.00.333.756 I llama_model_loader: - kv  40:              quantize.imatrix.chunks_count u32              = 200
+0.00.333.758 I llama_model_loader: - type  f32:  313 tensors
+0.00.333.759 I llama_model_loader: - type q3_K:    1 tensors
+0.00.333.760 I llama_model_loader: - type q4_K:   80 tensors
+0.00.333.761 I llama_model_loader: - type iq2_xxs:   16 tensors
+0.00.333.762 I llama_model_loader: - type iq3_xxs:  160 tensors
+0.00.333.763 I llama_model_loader: - type iq3_s:   73 tensors
+0.00.333.764 I llama_model_loader: - type iq2_s:   88 tensors
+0.00.333.767 I print_info: file format = GGUF V3 (latest)
+0.00.333.770 I print_info: file type   = IQ2_XXS - 2.0625 bpw
+0.00.333.772 I print_info: file size   = 9.99 GiB (3.08 BPW) 
+0.00.335.498 I llama_prepare_model_devices: using device Vulkan0 (AMD Radeon(TM) RX 6400) (unknown id) - 3442 MiB free
+0.00.336.933 I llama_prepare_model_devices: using device Vulkan1 (AMD Radeon(TM) Vega 8 Graphics) (unknown id) - 8473 MiB free
+0.00.635.768 I load: 0 unused tokens
+0.00.686.252 W load: setting token '<|message|>' (200023) attribute to USER_DEFINED (16), old attributes: 8
+0.00.696.415 W load: setting token '<|start|>' (200022) attribute to USER_DEFINED (16), old attributes: 8
+0.00.698.482 I load: printing all EOG tokens:
+0.00.698.485 I load:   - 200001 ('<|end_of_text|>')
+0.00.698.487 I load:   - 200008 ('<|eot|>')
+0.00.698.905 I load: special tokens cache size = 2048
+0.00.740.983 I load: token to piece cache size = 1.4065 MB
+0.00.741.011 I print_info: arch                  = muse-glimmer
+0.00.741.012 I print_info: vocab_only            = 0
+0.00.741.013 I print_info: no_alloc              = 0
+0.00.741.014 I print_info: n_ctx_train           = 1048576
+0.00.741.015 I print_info: n_embd_inp            = 6656
+0.00.741.016 I print_info: n_embd                = 6656
+0.00.741.017 I print_info: n_embd_out            = 6656
+0.00.741.018 I print_info: n_layer               = 52
+0.00.741.018 I print_info: n_layer_all           = 52
+0.00.741.025 I print_info: n_head                = 32
+0.00.741.027 I print_info: n_head_kv             = 2
+0.00.741.028 I print_info: n_rot                 = 128
+0.00.741.029 I print_info: n_swa                 = 2048
+0.00.741.030 I print_info: is_swa_any            = 1
+0.00.741.031 I print_info: non_causal_type       = 0
+0.00.741.032 I print_info: n_embd_head_k         = 128
+0.00.741.032 I print_info: n_embd_head_v         = 128
+0.00.741.034 I print_info: n_gqa                 = 16
+0.00.741.037 I print_info: n_embd_k_gqa          = 256
+0.00.741.039 I print_info: n_embd_v_gqa          = 256
+0.00.741.040 I print_info: f_norm_eps            = 0.0e+00
+0.00.741.042 I print_info: f_norm_rms_eps        = 1.0e-05
+0.00.741.043 I print_info: f_clamp_kqv           = 0.0e+00
+0.00.741.044 I print_info: f_max_alibi_bias      = 0.0e+00
+0.00.741.045 I print_info: f_logit_scale         = 2.0e-01
+0.00.741.046 I print_info: f_attn_scale          = 0.0e+00
+0.00.741.047 I print_info: f_attn_value_scale    = 0.0000
+0.00.741.049 I print_info: n_ff                  = 19968
+0.00.741.050 I print_info: n_expert              = 0
+0.00.741.051 I print_info: n_expert_used         = 0
+0.00.741.052 I print_info: n_expert_groups       = 0
+0.00.741.052 I print_info: n_group_used          = 0
+0.00.741.053 I print_info: causal attn           = 1
+0.00.741.054 I print_info: pooling type          = -1
+0.00.741.055 I print_info: rope type             = 0
+0.00.741.056 I print_info: rope scaling          = linear
+0.00.741.057 I print_info: freq_base_train       = 500000.0
+0.00.741.059 I print_info: freq_scale_train      = 1
+0.00.741.060 I print_info: freq_base_swa         = 500000.0
+0.00.741.061 I print_info: freq_scale_swa        = 1
+0.00.741.062 I print_info: n_embd_head_k_swa     = 128
+0.00.741.063 I print_info: n_embd_head_v_swa     = 128
+0.00.741.064 I print_info: n_rot_swa             = 128
+0.00.741.065 I print_info: n_ctx_orig_yarn       = 1048576
+0.00.741.066 I print_info: rope_yarn_log_mul     = 0.0000
+0.00.741.067 I print_info: rope_finetuned        = unknown
+0.00.741.071 I print_info: model type            = 30B
+0.00.741.073 I print_info: model params          = 27.85 B
+0.00.741.074 I print_info: general.name          = Muse-Glimmer-1.5-30B
+0.00.741.077 I print_info: vocab type            = BPE
+0.00.741.078 I print_info: n_vocab               = 202048
+0.00.741.079 I print_info: n_merges              = 439802
+0.00.741.080 I print_info: BOS token             = 200000 '<|begin_of_text|>'
+0.00.741.081 I print_info: EOS token             = 200001 '<|end_of_text|>'
+0.00.741.082 I print_info: EOT token             = 200008 '<|eot|>'
+0.00.741.085 I print_info: PAD token             = 200018 '<|finetune_right_pad|>'
+0.00.741.086 I print_info: LF token              = 198 'Ċ'
+0.00.741.087 I print_info: EOG token             = 200001 '<|end_of_text|>'
+0.00.741.088 I print_info: EOG token             = 200008 '<|eot|>'
+0.00.741.089 I print_info: max token length      = 192
+0.00.741.096 I load_tensors: loading model tensors, this can take a while... (load_mode = mmap)
+0.01.823.883 I load_tensors: offloading output layer to GPU
+0.01.823.890 I load_tensors: offloading 51 repeating layers to GPU
+0.01.823.891 I load_tensors: offloaded 53/53 layers to GPU
+0.01.823.897 I load_tensors:   CPU_Mapped model buffer size =   551.09 MiB
+0.01.823.899 I load_tensors:      Vulkan0 model buffer size =  1271.98 MiB
+0.01.823.901 I load_tensors:      Vulkan1 model buffer size =  8407.42 MiB
+ggml_vulkan: Memory allocation of size 577857280 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.04.018.935 E llama_model_load: error loading model: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.04.018.953 E llama_model_load_from_file_impl: failed to load model
+0.04.018.960 E cmn  common_init_: failed to load model 'F:\models\muse-glimmer-1.5\Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf'
+0.04.018.966 E srv    load_model: failed to load model, 'F:\models\muse-glimmer-1.5\Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf'
+0.04.018.996 I srv    operator(): operator(): cleaning up before exit...
+0.04.019.546 E srv  server_run_i: exiting due to model loading error

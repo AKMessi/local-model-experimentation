@@ -1,0 +1,25 @@
+# Build outputs and binaries
+build-master/
+build-pr1/
+build*/
+*.exe
+*.dll
+*.so
+*.a
+*.obj
+*.o
+
+# Nested llama.cpp checkouts (tracked separately via patches/ and AKMessi/llama.cpp)
+llama.cpp-src/
+llama.cpp-pr-vulkan-skip/
+llama.cpp*/
+
+# Model weights
+*.gguf
+*.gguf_file
+*.bin
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
