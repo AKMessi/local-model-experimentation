@@ -1,0 +1,252 @@
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 70dc349..9dc6532 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -264,12 +264,13 @@ struct moe_cache_lru {
+     };
+ 
+     // give a slot to each expert selected by ids (n_tokens tokens) in layer il
+-    // n_cpu(n) of the n misses are left to the CPU and read a zero slot on the device, they are not cached
++    // n_cpu(n) of the n misses are left to the CPU (or secondary iGPU backing tier) and read a zero slot on the device, they are not cached
++    // promo_min_crf > 0 gates promotion: cold misses with crf < promo_min_crf always stay on the backing tier without PCIe upload or eviction
+     // a zero slot is used at most once per token, a miss that does not get one is cached instead
+     // returns false if the ids select more distinct experts than there are slots
+     template <typename F>
+     bool plan(int32_t il, const int32_t * ids, size_t n_ids, int64_t n_tokens, int32_t n_used, int32_t n_zero, F && n_cpu,
+-            std::vector<fill> & fills, std::vector<fill> & cpu, size_t & n_hit) {
++            std::vector<fill> & fills, std::vector<fill> & cpu, size_t & n_hit, float promo_min_crf = 0.0f) {
+         fills.clear();
+         cpu.clear();
+         n_hit = 0;
+@@ -305,9 +306,19 @@ struct moe_cache_lru {
+             }
+         }
+ 
+-        // the misses with the lowest CRF are left to the CPU, a miss that keeps being used gains CRF and enters the cache
++        // the misses with the lowest CRF are left to the backing tier (CPU or secondary iGPU);
++        // a miss that keeps being used gains CRF and enters the cache once crf >= promo_min_crf
+         // all misses are used at the same clock, so their CRF compare without decay
+-        const size_t n_c = std::min(n_cpu(misses.size()), misses.size());
++        size_t n_cold = 0;
++        if (n_zero > 0 && promo_min_crf > 0.0f) {
++            for (int32_t e : misses) {
++                if (crf[make_key(il, e)] < promo_min_crf) {
++                    n_cold++;
++                }
++            }
++        }
++        const size_t n_hot_rem = misses.size() - n_cold;
++        const size_t n_c = n_zero > 0 ? std::min(n_cold + n_cpu(n_hot_rem), misses.size()) : 0;
+         if (n_c > 0) {
+             std::sort(misses.begin(), misses.end(), [&](int32_t a, int32_t b) {
+                 const float crf_a = crf[make_key(il, a)];
+@@ -461,6 +472,24 @@ static bool llama_moe_cache_is_cpu_weight(const ggml_tensor * t) {
+     return (dev == nullptr || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) && !llama_moe_cache_is_cpu_extra_buft(buft);
+ }
+ 
++static bool llama_moe_cache_igpu_backing_enabled() {
++    const char * env = getenv("LLAMA_MOE_CACHE_IGPU_BACKING");
++    return env != nullptr && *env != '\0' && atoi(env) != 0;
++}
++
++// secondary iGPU backing weights (e.g. Vega 8 Vulkan1 backing an RX 6400 Vulkan0 hot cache)
++static bool llama_moe_cache_is_igpu_backing_weight(const ggml_tensor * t, ggml_backend_dev_t layer_dev) {
++    if (!llama_moe_cache_igpu_backing_enabled() || t == nullptr || t->buffer == nullptr) {
++        return false;
++    }
++    if (ggml_backend_buffer_get_usage(t->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS || ggml_backend_buffer_is_host(t->buffer)) {
++        return false;
++    }
++    ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(t->buffer);
++    ggml_backend_dev_t dev = ggml_backend_buft_get_device(buft);
++    return dev != nullptr && dev != layer_dev && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_IGPU;
++}
++
+ // the scheduler only reads host weights, so the experts of other CPU buffers can only be read from the cache
+ static bool llama_moe_cache_needs_cache(const ggml_tensor * t) {
+     return t != nullptr && llama_moe_cache_is_cpu_weight(t) && !ggml_backend_buffer_is_host(t->buffer);
+@@ -1135,7 +1164,8 @@ struct llama_moe_cache::impl {
+         int32_t n_host_slots = 0;
+         int32_t host_ig = -1; // a borrowed group: its source, whose host tier it shares (see host_tier)
+         moe_cache_lru lru;
+-        bool host = true; // all of its experts are in host memory, else they are read with ggml_backend_tensor_get
++        bool host = true;         // all of its experts are in host memory, else they are read with ggml_backend_tensor_get
++        bool igpu_backing = false; // all of its experts live on a secondary iGPU device (e.g. Vulkan1) backing a discrete GPU cache
+         moe_cache_lru host_lru;
+         std::vector<uint32_t> host_valid; // of each slot of the host tier: bit ip is set if it has the data of expert tensor ip
+ 
+@@ -1234,6 +1264,9 @@ struct llama_moe_cache::impl {
+ 
+     float    cpu_share = 0.0f;
+     uint32_t cpu_share_q = 0; // cpu_share in 1/65536, integer so that a simulator can reproduce the rounding
++    float    promo_min_crf = 0.0f; // LLAMA_MOE_CACHE_PROMO_MIN_CRF: gate cold misses to backing tier without PCIe upload
++    size_t   stats_every = 0;      // LLAMA_MOE_CACHE_STATS_EVERY: log live cache stats every N copy() calls
++    size_t   copy_calls  = 0;
+     int32_t  n_zero    = 0; // zero slots per group
+ 
+     size_t host_size = 0; // host RAM tier between the device cache and the model files
+@@ -1370,16 +1403,36 @@ struct llama_moe_cache::impl {
+         };
+         std::unordered_map<const ggml_tensor *, std::vector<physical_owner>> phys_owners;
+ 
+-        // only cache layers that keep all of their experts in CPU memory, on the device the layer is assigned to
++        // cache layers that keep all of their experts in CPU memory, or (when enabled) on a secondary iGPU backing tier
++        const bool igpu_backing_on = llama_moe_cache_igpu_backing_enabled();
++        if (const char * env_crf = getenv("LLAMA_MOE_CACHE_PROMO_MIN_CRF"); env_crf != nullptr && *env_crf != '\0') {
++            promo_min_crf = std::max(0.0f, (float) atof(env_crf));
++        }
++        if (const char * env_st = getenv("LLAMA_MOE_CACHE_STATS_EVERY"); env_st != nullptr && *env_st != '\0') {
++            stats_every = (size_t) std::max(0, atoi(env_st));
++        }
++        if (igpu_backing_on || promo_min_crf > 0.0f) {
++            LLAMA_LOG_INFO("%s: asymmetric tiered MoE cache extensions: igpu_backing=%d, promo_min_crf=%.2f, stats_every=%zu\n",
++                __func__, (int) igpu_backing_on, promo_min_crf, stats_every);
++        }
++
+         for (size_t il = 0; il < model.layers.size(); ++il) {
+             std::vector<llama_moe_cache_scales> scales;
+             auto experts = llama_moe_cache_layer_experts(model.layers[il], &model.w_scales, &scales);
+-            if (experts.empty() || !std::all_of(experts.begin(), experts.end(), llama_moe_cache_is_cpu_weight)) {
++            if (experts.empty()) {
++                continue;
++            }
++            ggml_backend_dev_t layer_dev = model.dev_layer(il);
++            const bool is_cpu  = std::all_of(experts.begin(), experts.end(), llama_moe_cache_is_cpu_weight);
++            const bool is_igpu = !is_cpu && std::all_of(experts.begin(), experts.end(), [&](const ggml_tensor * t) {
++                return llama_moe_cache_is_igpu_backing_weight(t, layer_dev);
++            });
++            if (!is_cpu && !is_igpu) {
+                 continue;
+             }
+ 
+             const auto it_dev = std::find_if(devices.begin(), devices.end(), [&](const device & d) {
+-                return ggml_backend_get_device(d.backend) == model.dev_layer(il);
++                return ggml_backend_get_device(d.backend) == layer_dev;
+             });
+             if (it_dev == devices.end()) {
+                 continue;
+@@ -1414,12 +1467,13 @@ struct llama_moe_cache::impl {
+             }
+ 
+             auto it = std::find_if(groups.begin(), groups.end(), [&](const group & g) {
+-                return g.id == id && llama_moe_cache_same_layout(g.ref, experts) && g.scale_rows == scale_rows;
++                return g.id == id && g.igpu_backing == is_igpu && llama_moe_cache_same_layout(g.ref, experts) && g.scale_rows == scale_rows;
+             });
+             if (it == groups.end()) {
+                 groups.emplace_back();
+                 it = groups.end() - 1;
+                 it->id = id;
++                it->igpu_backing = is_igpu;
+                 it->ref = experts;
+                 it->scale_rows = scale_rows;
+             }
+@@ -1441,17 +1495,18 @@ struct llama_moe_cache::impl {
+             return;
+         }
+ 
+-        // the CPU share reads the data of the host experts, n_zero is the same for all groups
+-        if (!std::all_of(groups.begin(), groups.end(), [](const group & g) { return g.host; })) {
+-            if (this->cpu_share > 0.0f) {
+-                LLAMA_LOG_WARN("%s: some experts are not in host memory, the CPU share of the misses is disabled\n", __func__);
++        // the backing-tier miss share reads host experts or secondary iGPU experts, n_zero is the same for all groups
++        if (!std::all_of(groups.begin(), groups.end(), [](const group & g) { return g.host || g.igpu_backing; })) {
++            if (this->cpu_share > 0.0f || this->promo_min_crf > 0.0f) {
++                LLAMA_LOG_WARN("%s: some experts are neither host nor iGPU-backed, the backing-tier miss share is disabled\n", __func__);
+             }
+             this->cpu_share = 0.0f;
++            this->promo_min_crf = 0.0f;
+         }
+ 
+-        // with misses on the CPU, the n_zero slots after the cached ones stay zero: the device computes these misses as zero
++        // with misses on the CPU or secondary iGPU backing tier, the n_zero slots after the cached ones stay zero: the device computes these misses as zero
+         // one extra slot at the end, CUDA MMQ can read past the last expert
+-        n_zero = cpu_share > 0.0f ? std::min<int32_t>(n_expert_used, 64) : 0;
++        n_zero = (cpu_share > 0.0f || promo_min_crf > 0.0f) ? std::min<int32_t>(n_expert_used, 64) : 0;
+         auto alloc_size = [&](const group & g, int32_t n_slots) {
+             const size_t alignment = ggml_backend_buft_get_alignment(devices[g.id].buft);
+             size_t res = 0;
+@@ -1527,7 +1582,8 @@ struct llama_moe_cache::impl {
+         // and the trace needs the selected experts on the host
+         // LLAMA_MOE_CACHE_IN_GRAPH=0 keeps the lookup of the host for all ubatches
+         const char * env_in_graph = getenv("LLAMA_MOE_CACHE_IN_GRAPH");
+-        bool in_graph = trace == nullptr && model.hdmd.rot.empty() && (env_in_graph == nullptr || atoi(env_in_graph) != 0);
++        const bool any_igpu_backing = std::any_of(groups.begin(), groups.end(), [](const group & g) { return g.igpu_backing; });
++        bool in_graph = !any_igpu_backing && promo_min_crf <= 0.0f && trace == nullptr && model.hdmd.rot.empty() && (env_in_graph == nullptr || atoi(env_in_graph) != 0);
+ 
+         std::vector<size_t> n_tensors(devices.size(), 0);
+         size_t n_tensors_host = 0;
+@@ -1542,7 +1598,7 @@ struct llama_moe_cache::impl {
+                 g.n_slots++;
+             }
+             if (g.n_slots < n_expert_used) {
+-                if (!g.host) {
++                if (!g.host && !g.igpu_backing) {
+                     throw std::runtime_error("MoE cache budget is too small for the experts that are not in host memory");
+                 }
+                 LLAMA_LOG_WARN("%s: MoE cache budget is too small for %zu layers, they are not cached\n", __func__, g.layers.size());
+@@ -2518,23 +2574,24 @@ struct llama_moe_cache::impl {
+         const layer & l = layers[il];
+ 
+         // large batches use most experts of a layer, so they gain little from the cache and would evict the experts used in generation
+-        // the scheduler only reads host experts, the others always use the cache, even with 0 tokens (no outputs in the last layer)
+-        const bool host = groups[l.ig].host;
+-        if ((n_tokens == 0 && host) || n_tokens > max_batch || std::min(n_tokens*n_expert_used, l.slot_map->ne[1]) > groups[l.ig].n_slots) {
++        // the scheduler reads host and iGPU-backed experts directly on large batches
++        const bool direct_large = groups[l.ig].host || groups[l.ig].igpu_backing;
++        if ((n_tokens == 0 && direct_large) || n_tokens > max_batch || std::min(n_tokens*n_expert_used, l.slot_map->ne[1]) > groups[l.ig].n_slots) {
+             return nullptr;
+         }
+         GGML_ASSERT(!cpu_part || l.slot_map_cpu != nullptr);
+         return cpu_part ? l.slot_map_cpu : l.slot_map;
+     }
+ 
+-    // the experts of layer il computed on the CPU: I32 [1, n_expert] in host memory, e for these experts, -1 for the others
+-    // nullptr if no misses of layer il are computed on the CPU for ubatches of n_tokens tokens
++    // the experts of layer il computed on the CPU (or secondary iGPU backing tier): I32 [1, n_expert] in host memory, e for these experts, -1 for the others
++    // nullptr if no misses of layer il are computed on the backing tier for ubatches of n_tokens tokens
+     ggml_tensor * get_cpu_map(int32_t il, int64_t n_tokens) const {
+         if (il < 0 || il >= (int32_t) layers.size() || layers[il].cpu_map == nullptr) {
+             return nullptr;
+         }
+-        // the scheduler would run the CPU part on a device that offloads such batches from host weights
+-        if (offloads(n_tokens)) {
++        // for host weights, the scheduler would run the CPU part on a device that offloads such batches from host weights;
++        // for secondary iGPU weights, the matmul always runs natively on that iGPU
++        if (!groups[layers[il].ig].igpu_backing && offloads(n_tokens)) {
+             return nullptr;
+         }
+         return layers[il].cpu_map;
+@@ -2869,15 +2926,17 @@ struct llama_moe_cache::impl {
+             write_trace(il, n_used);
+         }
+ 
+-        // part of the misses is computed on the CPU once the cache is full, the carry keeps the share right on average
++        // part of the misses is computed on the backing tier (CPU or secondary iGPU);
++        // with promo_min_crf > 0, cold one-shot misses (crf < promo_min_crf) always stay on the backing tier without PCIe transfer
+         const uint32_t share_q = has_cpu && g.lru.n_filled == g.lru.n_slots ? cpu_share_q : 0;
++        const float active_promo_crf = has_cpu ? promo_min_crf : 0.0f;
+         auto n_cpu = [&](size_t n_miss) {
+             const uint64_t acc = (uint64_t) n_miss*share_q + l.cpu_acc;
+             l.cpu_acc = acc & 0xffff;
+             return (size_t) (acc >> 16);
+         };
+         size_t n_hit = 0;
+-        if (!g.lru.plan(pil, ids.data(), ids.size(), n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
++        if (!g.lru.plan(pil, ids.data(), ids.size(), n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit, active_promo_crf)) {
+             GGML_ABORT("the MoE cache is too small for the experts selected in layer %d", il);
+         }
+         if (has_cpu) {
+@@ -2948,6 +3007,13 @@ struct llama_moe_cache::impl {
+         st.cpu    += cpu.size();
+         st.bytes  += bytes;
+ 
++        if (stats_every > 0 && (++copy_calls % stats_every) == 0) {
++            const size_t tot = stats_small.hits + stats_small.misses;
++            LLAMA_LOG_INFO("llama_moe_cache [live @ %zu calls]: small hits=%zu misses=%zu (backing=%zu promoted=%zu) hit_rate=%.2f%% uploaded=%.2f MiB\n",
++                copy_calls, stats_small.hits, stats_small.misses, stats_small.cpu, stats_small.misses - stats_small.cpu,
++                tot > 0 ? 100.0*stats_small.hits/tot : 0.0, stats_small.bytes/1024.0/1024.0);
++        }
++
+         // the next copy synchronizes the backend before it changes the slot map again
+         ggml_backend_tensor_set_async(backend, dst, l.slot_map->data, 0, ggml_nbytes(l.slot_map));
+ 
