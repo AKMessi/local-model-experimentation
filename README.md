@@ -2,7 +2,7 @@
 
 **Four-Tier Heterogeneous Offloading, Frequency-Gated MoE Caching, and Speculative Dispatch Laws for 30B–55.5B Models on 4 GB Dual-GPU Silicon**
 
-**Author:** Aaryan Kakad (`Independent Researcher`, `kakadaaryan10@gmail.com`)  
+**Author:** Aaryan Kakad (`Independent Researcher`)  
 **Paper PDF (15 pages):** [`paper/dist/Hidden_Cliffs_Consumer_LLM_Inference_Kakad_2026.pdf`](paper/dist/Hidden_Cliffs_Consumer_LLM_Inference_Kakad_2026.pdf)  
 **arXiv / alphaXiv LaTeX Source Bundle:** [`paper/dist/hidden_cliffs_arxiv_source.tar.gz`](paper/dist/hidden_cliffs_arxiv_source.tar.gz)  
 **Upstream `llama.cpp` PR (`LGTM` approved):** [`ggml-org/llama.cpp#36197`](https://github.com/ggml-org/llama.cpp/pull/36197)

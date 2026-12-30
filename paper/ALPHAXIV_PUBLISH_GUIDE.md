@@ -25,7 +25,7 @@ The Hidden Cliffs of Consumer LLM Inference: Four-Tier Heterogeneous Offloading,
 ### Authors & Affiliation
 - **Author:** `Aaryan Kakad`
 - **Affiliation:** `Independent Researcher`
-- **Email:** `kakadaaryan10@gmail.com`
+- **Contact Email (only if submission form requires one; omitted from PDF):** `aaryankakad1@gmail.com`
 
 ### Categories / Subject Areas
 - **Primary Category:** `cs.LG` (Machine Learning) — or `cs.DC` (Distributed, Parallel, and Cluster Computing) if submitting as a pure systems track paper. (`cs.LG` gives maximum discovery on alphaXiv; add `cs.DC`, `cs.AR`, and `cs.PF` as secondary tags.)
