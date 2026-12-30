@@ -40,10 +40,13 @@ First, we expose an OS-driven placement inversion: Windows WDDM silently demotes
 On a deterministic 12-task auto-graded coding, math, JSON, and 10.6K-token multi-file repository gauntlet, our stack establishes a three-tier local frontier: (1) 55.5B Qwen4-35B-A3B runs 100% on GPU at 12.20 tok/s decode, 75.8–76.0 tok/s prefill (4.05x faster than Windows, 17x faster than the 3B baseline's quadratic collapse), 2/2 PASS on 10.6K repository tasks, and 32K context at 11.89 tok/s; (2) 26.4B looped Inkling-2-Mini scores 8/12 (7/10 Core-10) at 5.6 tok/s; and (3) 30B dense Muse-Glimmer-1.5 + 100%-GPU DFlash-2 (K=4) achieves a perfect 10/10 (100.0%) on Core-10 at 2.8–4.41 tok/s.
 ```
 
-### Associated Code & Upstream Links
+### Associated Code & Published Links
+- **Published alphaXiv Page:** `https://www.alphaxiv.org/abs/2612.consumer-llm-inference`
+- **Official DataCite DOI:** `https://doi.org/10.83249/r55a-j372` (`10.83249/r55a-j372`)
+- **Direct PDF:** `https://www.alphaxiv.org/abs/2612.consumer-llm-inference.pdf`
 - **GitHub Repository (all patches, scripts, launchers, raw JSONL logs):** `https://github.com/AKMessi/local-model-experimentation`
 - **Upstream `llama.cpp` PR (`LGTM` approved):** `https://github.com/ggml-org/llama.cpp/pull/36197`
-- **Author Profile:** `https://www.alphaxiv.org/@aaryan-kakad`
+- **Author Profile:** `https://www.alphaxiv.org/@aaryan-kakad` · **ORCID:** `https://orcid.org/0009-0002-5198-3732`
 
 ---
 
