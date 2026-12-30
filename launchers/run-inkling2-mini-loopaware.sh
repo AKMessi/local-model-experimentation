@@ -13,6 +13,7 @@ detect_vulkan_pair
 MODE="${MODE:-loopaware}"
 PORT="${PORT:-8080}"
 HOST="${HOST:-127.0.0.1}"
+LOAD_MODE="${LOAD_MODE:-dio}"
 MODEL="$ROOT_DIR/models-linux/inkling-2-mini/Inkling-2-Mini-UD-IQ3_XXS.gguf"
 
 if [ "$MODE" = "100gpu" ]; then
@@ -21,7 +22,7 @@ if [ "$MODE" = "100gpu" ]; then
     exec_in_safe_scope env LLAMA_LOOP_CORE_FIRST=0 "$SERVER_BIN" \
         --host "$HOST" --port "$PORT" \
         -m "$MODEL" \
-        -lm mmap -ngl 99 -c "$CTX" -np 1 \
+        -lm "$LOAD_MODE" -ngl 99 -c "$CTX" -np 1 \
         -b 256 -ub 128 -t 4 -fa on \
         -ctk q8_0 -ctv q8_0 -fit off --cache-ram 0 --no-warmup \
         -dev "${RX_DEV},${VEGA_DEV}" -ts 9,16 \
@@ -32,7 +33,7 @@ else
     exec_in_safe_scope env LLAMA_LOOP_CORE_FIRST=1 "$SERVER_BIN" \
         --host "$HOST" --port "$PORT" \
         -m "$MODEL" \
-        -lm mmap -ngl 99 -c "$CTX" -np 1 \
+        -lm "$LOAD_MODE" -ngl 99 -c "$CTX" -np 1 \
         -b 256 -ub 128 -t 4 -fa on \
         -ctk q8_0 -ctv q8_0 -fit off --cache-ram 0 --no-warmup \
         -dev "${RX_DEV},${VEGA_DEV}" -ts 8,17 \

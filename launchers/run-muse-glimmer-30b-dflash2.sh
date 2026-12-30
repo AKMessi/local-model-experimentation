@@ -14,6 +14,7 @@ detect_vulkan_pair
 PORT="${PORT:-8080}"
 HOST="${HOST:-127.0.0.1}"
 DFLASH="${DFLASH:-1}"
+LOAD_MODE="${LOAD_MODE:-dio}"
 
 MODEL="$SATA_MOUNT/models/muse-glimmer-1.5/Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf"
 DRAFT="$SATA_MOUNT/models/muse-glimmer-1.5/dflash-Muse-Glimmer-1.5-30B-Q3_K_S.gguf"
@@ -24,7 +25,7 @@ if [ "$DFLASH" = "1" ]; then
     exec_in_safe_scope "$SERVER_BIN" \
         --host "$HOST" --port "$PORT" \
         -m "$MODEL" \
-        -lm mmap -ngl 99 -c "$CTX" -np 1 \
+        -lm "$LOAD_MODE" -ngl 99 -c "$CTX" -np 1 \
         -b 256 -ub 128 -t 4 -fa on \
         -ctk q8_0 -ctv q8_0 -fit off --cache-ram 0 --no-warmup \
         -dev "${RX_DEV},${VEGA_DEV}" -ts 14,38 \
@@ -37,7 +38,7 @@ else
     exec_in_safe_scope "$SERVER_BIN" \
         --host "$HOST" --port "$PORT" \
         -m "$MODEL" \
-        -lm mmap -ngl 99 -c "$CTX" -np 1 \
+        -lm "$LOAD_MODE" -ngl 99 -c "$CTX" -np 1 \
         -b 256 -ub 128 -t 4 -fa on \
         -ctk q8_0 -ctv q8_0 -fit off --cache-ram 0 --no-warmup \
         -dev "${RX_DEV},${VEGA_DEV}" -ts 18,34 \

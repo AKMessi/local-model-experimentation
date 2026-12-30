@@ -9,20 +9,21 @@ source "$(dirname "$0")/_linux_common.sh"
 ensure_mounts
 detect_vulkan_pair
 
-CTX="${CTX:-16384}"
+CTX="${CTX:-8192}"
 PORT="${PORT:-8080}"
 HOST="${HOST:-127.0.0.1}"
+LOAD_MODE="${LOAD_MODE:-dio}"
 
 MODEL="$SATA_MOUNT/models/qwen4-35b-a3b/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"
 ENGRAM="$NVME_MOUNT/models/qwen4-engram/engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file"
 
-echo "[launcher] Starting Qwen4-55.5B UD-IQ2_XXS (100% GPU, -ts 12,28, -c $CTX) on http://$HOST:$PORT"
+echo "[launcher] Starting Qwen4-55.5B UD-IQ2_XXS (100% GPU, -ts 12,28, -c $CTX, -lm $LOAD_MODE) on http://$HOST:$PORT"
 exec_in_safe_scope "$SERVER_BIN" \
     --host "$HOST" --port "$PORT" \
     -m "$MODEL" \
     --ple "$ENGRAM" \
     -lzm on \
-    -lm mmap \
+    -lm "$LOAD_MODE" \
     -ngl 99 \
     -c "$CTX" \
     -np 1 \

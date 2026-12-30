@@ -35,7 +35,38 @@ detect_vulkan_pair() {
     echo "[launcher] Detected Vulkan devices: RX6400=$RX_DEV, Vega8=$VEGA_DEV"
 }
 
+start_rx_keepalive() {
+    # Prevent Linux amdgpu runtime PM (5s BOCO/D3cold autosuspend on headless dGPUs)
+    # from evicting RX 6400's 3.6+ GiB GDDR6 into system RAM during model load or idle gaps.
+    # Auto-exits as soon as the parent launcher/server PID exits (zero sudo, zero orphans).
+    local target_pid="$$"
+    python3 -c '
+import glob, os, sys, time
+pid = int(sys.argv[1])
+rx_render = None
+for r in sorted(glob.glob("/sys/class/drm/renderD*")):
+    vp = f"{r}/device/mem_info_vram_total"
+    if os.path.exists(vp) and int(open(vp).read()) > 3 * 1024**3:
+        rx_render = "/dev/dri/" + os.path.basename(r)
+        break
+if not rx_render:
+    sys.exit(0)
+while True:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        break
+    try:
+        fd = os.open(rx_render, os.O_RDWR)
+        os.close(fd)
+    except OSError:
+        pass
+    time.sleep(2)
+' "$target_pid" >/dev/null 2>&1 &
+}
+
 exec_in_safe_scope() {
+    start_rx_keepalive
     # Isolate llama.cpp in background.slice with ManagedOOMMemoryPressure=kill
     # so desktop/IDE sessions are never targeted if host memory gets tight.
     if command -v systemd-run >/dev/null 2>&1; then

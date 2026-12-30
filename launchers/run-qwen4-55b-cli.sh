@@ -8,7 +8,8 @@ source "$(dirname "$0")/_linux_common.sh"
 ensure_mounts
 detect_vulkan_pair
 
-CTX="${CTX:-16384}"
+CTX="${CTX:-8192}"
+LOAD_MODE="${LOAD_MODE:-dio}"
 if [ "$CTX" -le 8192 ]; then
     TS="13,27"
 else
@@ -18,12 +19,12 @@ fi
 MODEL="$SATA_MOUNT/models/qwen4-35b-a3b/UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00001-of-00002.gguf"
 ENGRAM="$NVME_MOUNT/models/qwen4-engram/engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file"
 
-echo "[launcher] Launching Qwen4-55.5B UD-IQ1_M CLI (100% GPU, -ts $TS, -c $CTX)"
+echo "[launcher] Launching Qwen4-55.5B UD-IQ1_M CLI (100% GPU, -ts $TS, -c $CTX, -lm $LOAD_MODE)"
 exec_in_safe_scope "$CLI_BIN" \
     -m "$MODEL" \
     --ple "$ENGRAM" \
     -lzm on \
-    -lm mmap \
+    -lm "$LOAD_MODE" \
     -ngl 99 \
     -c "$CTX" \
     -b 256 -ub 256 \
