@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +24,7 @@ import requests
 
 from eval_tasks import TASKS, detect_repetition_loop
 
-ROOT = Path(r"E:\coding\local model experimentation")
+ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "results"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -47,8 +48,9 @@ def parse_memory_log(stderr_text: str) -> dict:
 
 def clean_vulkan_env(extra_env: dict | None = None) -> dict:
     env = os.environ.copy()
-    env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
-    env.setdefault("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1")
+    if sys.platform == "win32":
+        env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+        env.setdefault("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1")
     if extra_env:
         env.update(extra_env)
     return env
@@ -158,8 +160,28 @@ PERF_PROBES = [
 ]
 
 
-def get_wddm_gpu_mem() -> dict:
-    """Query Windows WDDM real dedicated & shared VRAM per GPU adapter via powershell."""
+def get_gpu_mem() -> dict:
+    """Query per-GPU VRAM/GTT telemetry (Linux sysfs DRM or Windows WDDM)."""
+    if sys.platform.startswith("linux"):
+        res = {}
+        try:
+            for card in sorted(Path("/sys/class/drm").glob("card[0-9]")):
+                dev = card / "device"
+                uevent = dev / "uevent"
+                if not uevent.exists():
+                    continue
+                pci_id = ""
+                for line in uevent.read_text().splitlines():
+                    if line.startswith("PCI_ID="):
+                        pci_id = line.split("=", 1)[1].strip()
+                tag = "rx6400" if "743F" in pci_id.upper() else ("vega8" if "15D8" in pci_id.upper() else card.name)
+                for fn in ("mem_info_vram_used", "mem_info_vram_total", "mem_info_gtt_used", "mem_info_gtt_total"):
+                    fp = dev / fn
+                    if fp.exists():
+                        res[f"{tag}_{fn.replace('mem_info_', '')}_mb"] = round(int(fp.read_text().strip()) / (1024 * 1024), 1)
+        except Exception:
+            pass
+        return res
     try:
         ps = (
             "Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage','\\GPU Adapter Memory(*)\\Shared Usage' "
@@ -196,14 +218,96 @@ def run_experiment(
     base_url = f"http://127.0.0.1:{port}"
     log_path = RESULTS_DIR / f"{name}.server.log"
     ram_before = psutil.virtual_memory()
-    wddm_before = get_wddm_gpu_mem()
+    wddm_before = get_gpu_mem()
     cmd = [server_bin, "--host", "127.0.0.1", "--port", str(port), "--metrics", "-lv", "4", "--timeout", "900"] + server_args
     env = clean_vulkan_env(extra_env)
 
     print(f"\n=== EXP: {name} ===", flush=True)
     print("CMD:", " ".join(cmd), flush=True)
     log_f = open(log_path, "w", encoding="utf-8", errors="replace")
-    proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, env=env)
+    scope_unit = None
+    launch_cmd = cmd
+    preexec = None
+    if sys.platform.startswith("linux"):
+        scope_unit = f"llama-exp-{os.getpid()}-{int(time.time()*1000)}.scope"
+        launch_cmd = [
+            "systemd-run", "--user", "--scope", "--quiet",
+            f"--unit={scope_unit}",
+            "-p", "Slice=background.slice",
+            "-p", "ManagedOOMMemoryPressure=kill",
+            "-p", "ManagedOOMSwap=kill",
+            "--",
+        ] + cmd
+
+        def _set_oom():
+            try:
+                Path("/proc/self/oom_score_adj").write_text("900")
+            except Exception:
+                pass
+
+        preexec = _set_oom
+
+    proc = subprocess.Popen(launch_cmd, stdout=log_f, stderr=subprocess.STDOUT, env=env, preexec_fn=preexec)
+    psi_stop = threading.Event()
+    psi_tripped = {"tripped": False, "avg10": 0.0}
+
+    def _psi_watchdog():
+        psi_file = Path("/proc/pressure/memory")
+        high_streak = 0
+        while not psi_stop.is_set() and proc.poll() is None:
+            try:
+                vm = psutil.virtual_memory()
+                sw = psutil.swap_memory()
+                avail_mb = vm.available / (1024 * 1024)
+                swap_used_mb = sw.used / (1024 * 1024)
+                avg10 = 0.0
+                avg60 = 0.0
+                if psi_file.exists():
+                    txt = psi_file.read_text()
+                    ms = re.search(r"some avg10=([\d.]+) avg60=([\d.]+)", txt)
+                    if ms:
+                        avg10 = float(ms.group(1))
+                        avg60 = float(ms.group(2))
+                danger = (
+                    (avail_mb < 1200.0)
+                    or (swap_used_mb > 3100.0 and avail_mb < 2200.0)
+                    or (avg60 >= 38.0 and avail_mb < 2500.0)
+                )
+                if danger:
+                    high_streak += 1
+                    if high_streak >= 3:
+                        psi_tripped["tripped"] = True
+                        psi_tripped["avg10"] = avg10
+                        print(
+                            f"  [MEM-GUARD] avail={avail_mb:.0f}MiB swap={swap_used_mb:.0f}MiB "
+                            f"psi10={avg10:.1f}% psi60={avg60:.1f}% — SIGKILL llama-server to protect desktop/T3!",
+                            flush=True,
+                        )
+                        try:
+                            proc.kill()
+                            if scope_unit:
+                                subprocess.run(
+                                    ["systemctl", "--user", "kill", "-s", "SIGKILL", scope_unit],
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                )
+                                subprocess.run(
+                                    ["systemctl", "--user", "stop", scope_unit],
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                )
+                        except Exception:
+                            pass
+                        return
+                else:
+                    high_streak = 0
+            except Exception:
+                pass
+            psi_stop.wait(1.0)
+
+    wd_thread = threading.Thread(target=_psi_watchdog, daemon=True)
+    if sys.platform.startswith("linux"):
+        wd_thread.start()
     record = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "name": name,
@@ -215,9 +319,9 @@ def run_experiment(
         "status": "failed",
     }
     try:
-        load_s = wait_for_server(base_url, proc, timeout=240)
+        load_s = wait_for_server(base_url, proc, timeout=450)
         ram_after = psutil.virtual_memory()
-        wddm_after = get_wddm_gpu_mem()
+        wddm_after = get_gpu_mem()
         proc_rss_mb = round(psutil.Process(proc.pid).memory_info().rss / (1024 * 1024), 1)
         record["load_s"] = round(load_s, 2)
         record["ram_after_free_mb"] = round(ram_after.available / (1024 * 1024), 1)
@@ -276,7 +380,11 @@ def run_experiment(
             passed_cnt = 0
             total_wall = 0.0
             solved_walls = []
-            selected_tasks = [t for t in TASKS if not task_filter or task_filter in t["id"]]
+            if task_filter.startswith("!"):
+                excl = task_filter[1:]
+                selected_tasks = [t for t in TASKS if excl not in t["id"]]
+            else:
+                selected_tasks = [t for t in TASKS if not task_filter or task_filter in t["id"]]
             for task in selected_tasks:
                 res = chat_request(
                     base_url,
@@ -335,16 +443,23 @@ def run_experiment(
                 flush=True,
             )
     except Exception as e:
-        record["error"] = str(e)
-        print(f"ERROR in {name}: {e}")
+        if psi_tripped["tripped"]:
+            record["error"] = f"PSI_GUARD_ABORT (avg10={psi_tripped['avg10']:.1f}%)"
+        else:
+            record["error"] = str(e)
+        print(f"ERROR in {name}: {record['error']}")
     finally:
+        psi_stop.set()
         if proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        if scope_unit:
+            subprocess.run(["systemctl", "--user", "stop", scope_unit], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log_f.close()
+        time.sleep(2.0)
         stderr_txt = log_path.read_text(encoding="utf-8", errors="replace")
         record["memory_map"] = parse_memory_log(stderr_txt)
         record["log_tail"] = stderr_txt.splitlines()[-25:]

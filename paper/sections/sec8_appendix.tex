@@ -1,0 +1,73 @@
+\section{Reproducibility Artifact Inventory and Production Commands}
+\label{sec:appendix}
+
+All raw benchmark logs, C++/GLSL patches, evaluation scripts, and production server launchers are archived in the public repository at \url{https://github.com/AKMessi/local-model-experimentation}.
+
+\subsection{Repository Artifacts, Patches, and Immutable Logs}
+Table~\ref{tab:artifacts} catalogs the exact source patches, raw JSONL logs, and launchers corresponding to every table and figure in this paper.
+
+\begin{table}[ht]
+\centering
+\caption{Complete reproducibility artifact inventory in \texttt{AKMessi/local-model-experimentation}.}
+\label{tab:artifacts}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Category} & \textbf{File Path} & \textbf{Contents / Paper Mapping} \\
+\midrule
+Upstream PR & \texttt{patches/pr1\_vulkan\_mul\_mat\_vec\_skip.patch} & \texttt{PR \#36197} (\texttt{MMV\_SKIP\_EXPERT}, 17 shaders, \S\ref{sec:mmvskip}) \\
+Upstream Fix & \texttt{patches/pr3\_inkling2\_loop\_layer\_reuse.patch} & 1-line \texttt{inkling2-loop.cpp} \texttt{layer\_reuse} fix (\S\ref{sec:loopaware}) \\
+Engine Patch & \texttt{patches/breakthrough\_engine.patch} & Windows CRF gate ($\tau$) + \texttt{IGPU\_BACKING} + \texttt{MMV\_SKIP} (\S\ref{sec:crf}) \\
+Engine Patch & \texttt{patches/linux\_loop\_aware\_engine.patch} & Linux \texttt{layer\_reuse} + \texttt{LLAMA\_LOOP\_CORE\_FIRST=1} (\S\ref{sec:loopaware}) \\
+\midrule
+Raw Logs (Win) & \texttt{results/track1\_muse\_glimmer.jsonl}, \texttt{track2\_qwen4.jsonl} & Windows WDDM cliffs, Hot-Spine, DFlash-2 quant sweep (\S\ref{sec:cliffs}, \S\ref{sec:spec}) \\
+Raw Logs (Win) & \texttt{results/phase3\_breakthrough.jsonl}, \texttt{phase4\_eval\_gauntlet.jsonl} & CRF A/B sweep, 52.5K trace, Windows 12-task eval (\S\ref{sec:crf}, \S\ref{sec:gauntlet}) \\
+Raw Logs (PR) & \texttt{results/pr36197\_real\_model\_ab.jsonl}, \texttt{pr36197\_clean\_controls.jsonl} & \texttt{PR \#36197} real-model A/B + clean controls (\S\ref{sec:mmvskip}) \\
+Raw Logs (Lx) & \texttt{results/linux\_ceilings.jsonl}, \texttt{linux\_diag\_splits.jsonl} & Headless RX 4{,}077\,MiB unlock \& RADV split law (\S\ref{sec:cliffs}) \\
+Raw Logs (Lx) & \texttt{results/linux\_qwen4*.jsonl}, \texttt{linux\_muse.jsonl}, \texttt{linux\_inkling.jsonl} & 32K Qwen4, Muse $K$-sweep, Inkling Loop-Aware (\S\ref{sec:cliffs}--\S\ref{sec:spec}) \\
+Raw Logs (Lx) & \texttt{results/linux\_eval\_gauntlet.jsonl} & Ubuntu 26.04 12-task auto-graded gauntlet (\S\ref{sec:gauntlet}) \\
+\midrule
+Launchers & \texttt{launchers/run-qwen4-55b-\{fast,quality,cli\}.sh} & Linux 100\%-GPU 16K/32K \texttt{Qwen4} production launchers \\
+Launchers & \texttt{launchers/run-muse-glimmer-30b-dflash2.sh} & Linux 100\%-GPU \texttt{Muse-30B + DFlash-2} ($K=4$) launcher \\
+Launchers & \texttt{launchers/run-inkling2-mini-loopaware.sh} & Linux \texttt{Inkling-2-Mini} (\texttt{LLAMA\_LOOP\_CORE\_FIRST=1}) launcher \\
+Launchers & \texttt{launchers/Run-*.cmd} (5 scripts) & Windows 11 production launchers (CRF=12, 16K, Muse 30B) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Exact Linux Production Launch Commands and \texttt{systemd-oomd} Guard}
+Because Linux Vulkan device enumeration places Vega 8 at \texttt{Vulkan0} and headless RX 6400 at \texttt{Vulkan1}, our shared helper (\texttt{launchers/\_linux\_common.sh}) resolves \texttt{RX\_DEV} and \texttt{VEGA\_DEV} dynamically via \texttt{llama-cli --list-devices} and isolates every server inside \texttt{background.slice} so kernel TTM/GTT memory pressure never terminates the desktop session:
+
+\begin{lstlisting}[language=bash,caption={Safe cgroup wrapper (\texttt{launchers/\_linux\_common.sh}) protecting desktop sessions from kernel-GTT \texttt{systemd-oomd} kills.}]
+systemd-run --user --scope --quiet \
+    -p Slice=background.slice \
+    -p ManagedOOMMemoryPressure=kill \
+    -p ManagedOOMSwap=kill \
+    -- "$SERVER_BIN" "$@"
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash,caption={Tier 1 (Everyday Speed \& 32K Champion): 55.5B \texttt{Qwen4-35B-A3B UD-IQ1\_M} 100\% dual-Vulkan GPU + 20.5B NVMe Engram ($12.20$\,tok/s @ 8K with \texttt{-ts 13,27}; $11.89$\,tok/s @ 32K with \texttt{-ts 12,28}; $75.8$--$76.0$\,tok/s prefill).}]
+llama-server -m Qwen4-35B-A3B-UD-IQ1_M-00001-of-00002.gguf \
+    --ple Qwen4-35B-A3B-engram-IQ4_NL.gguf_file -lzm on -lm mmap \
+    -ngl 99 -c 32768 -np 1 -b 256 -ub 256 -t 4 -fa on -ctk q8_0 -ctv q8_0 \
+    -fit off --cache-ram 0 --no-warmup -dev Vulkan1,Vulkan0 -ts 12,28 \
+    -ot 'per_layer_token_embd=CPU,blk\.40\.=CPU,^output\.weight$=Vulkan1'
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash,caption={Tier 2 (10/10 Core-10 Deep-Reasoning Oracle): 30B dense \texttt{Muse-Glimmer-1.5 UD-IQ2\_XXS} + 100\%-GPU \texttt{DFlash-2 Q3\_K\_S} ($K=4$, $B=5 \le 8$; $2.8$--$4.41$\,tok/s, $5.97$\,GiB free RAM).}]
+llama-server -m Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf \
+    -lm mmap -ngl 99 -c 4096 -np 1 -b 256 -ub 128 -t 4 -fa on -ctk q8_0 -ctv q8_0 \
+    -fit off --cache-ram 0 --no-warmup -dev Vulkan1,Vulkan0 -ts 14,38 \
+    --spec-type draft-dflash2 -md dflash-Muse-Glimmer-1.5-30B-Q3_K_S.gguf \
+    -devd Vulkan1 -ngld 99 --spec-draft-n-max 4
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash,caption={Tier 3 (Looped MoE Mid-Tier): 26.4B \texttt{Inkling-2-Mini UD-IQ3\_XXS} with \texttt{layer\_reuse} fix and \texttt{LLAMA\_LOOP\_CORE\_FIRST=1} (8 looped core blocks \texttt{blk.6..13} = $24/48$ passes on RX 6400, \texttt{blk.0} MoE on CPU; $6.21$\,GiB free RAM, scales to \texttt{-c 12288}).}]
+LLAMA_LOOP_CORE_FIRST=1 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf \
+    -lm mmap -ngl 99 -c 8192 -np 1 -b 256 -ub 128 -t 4 -fa on -ctk q8_0 -ctv q8_0 \
+    -fit off --cache-ram 0 --no-warmup -dev Vulkan1,Vulkan0 -ts 8,17 \
+    -ot 'blk\.0\.ffn_.*_exps\.=CPU'
+\end{lstlisting}

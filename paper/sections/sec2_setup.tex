@@ -1,0 +1,72 @@
+\section{Experimental Apparatus, Models, and Evaluation Protocol}
+\label{sec:setup}
+
+\subsection{Heterogeneous Consumer Hardware Inventory}
+All experiments were conducted on a single commodity desktop representing an entry-level $\approx$\$250 GPU+APU class system, tested under two OS/driver configurations: \textbf{Windows 11 Home (Build 26300)} with display HDMI attached to the discrete RX 6400 (AMDVLK drivers \texttt{26.12.1} / \texttt{25.5.1}), and \textbf{Ubuntu 26.04 LTS (kernel 7.0.0-42-generic, Mesa RADV 26.0.8)} with display HDMI moved to the motherboard's integrated Vega 8 output. Table~\ref{tab:hw} summarizes the verified memory hierarchy, interconnect ceilings, and uncached DirectIO storage latencies.
+
+\begin{table}[t]
+\centering
+\caption{Empirically verified four-tier hardware hierarchy of the system under test (SUT). Note that Vulkan device enumeration reverses between Windows 11 (RX 6400 = \texttt{Vulkan0}) and Ubuntu Linux (Vega 8 = \texttt{Vulkan0}). Storage figures measured via uncached \texttt{FILE\_FLAG\_NO\_BUFFERING} (Windows) and \texttt{O\_DIRECT} over read-only kernel \texttt{ntfs3} (Linux).}
+\label{tab:hw}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llllr@{}}
+\toprule
+\textbf{Tier} & \textbf{Hardware Component} & \textbf{Capacity (Win / Linux Usable)} & \textbf{Effective BW / Link} & \textbf{Key Capabilities / Role} \\
+\midrule
+Tier 0 & AMD Radeon RX 6400 (RDNA 2, 12 CU) & $4{,}080$\,MiB ($\approx\!2.1$ / $4.08$\,GiB free) & 128\,GB/s GDDR6 (PCIe 3.0 x4) & \texttt{int\_dot=1}, \texttt{coop\_mat}, warp 32 \\
+Tier 1 & AMD Radeon Vega 8 (GCN 5, 8 CU) & $8{,}920$\,MiB ($7.45$ / $7.14$\,GiB safe) & $\approx\!40$\,GB/s DDR4-3200 UMA+GTT & \texttt{uma=1}, \texttt{rebar=1}, warp 64 \\
+Tier 2 & AMD Ryzen 3 3200G (Zen+, 4C/4T) & $13.6$\,GiB OS RAM ($2$\,GiB UMA carved) & $\approx\!12$--$35$\,GB/s (half-rate AVX2) & \texttt{token\_embd}, cold MoE fallback \\
+Tier 3a & \texttt{EVMNV/256GB} NVMe SSD (\texttt{C:}) & $238$\,GiB (ro \texttt{ntfs3} on Linux) & $1{,}573$\,MB/s seq, $112.7$--$155\,\mu$s 4K & 20.5B Engram (\texttt{--ple -lzm on}) \\
+Tier 3b & \texttt{EVM25/512GB} SATA SSD (\texttt{F:/E:}) & $477$\,GiB (bulk GGUF storage) & $472$\,MB/s seq, $147.7\,\mu$s 4K & Backbone \& drafter GGUFs \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Uncached storage microbenchmarks (128\,MiB freshly synced files, 4\,MiB sequential and 1{,}000 random 4\,KiB QD=1 reads) establish that the \texttt{C:} NVMe SSD delivers \textbf{$3.33\times$ higher sequential throughput} ($1{,}573.2$ vs.\ $472.1$\,MB/s) and \textbf{$23.7\%$ lower random 4\,KiB latency} ($112.7\,\mu$s vs.\ $147.7\,\mu$s; $8{,}872$ vs.\ $6{,}770$\,IOPS) than SATA SSD. On Ubuntu, mounting the Windows NVMe partition read-only via kernel \texttt{ntfs3} (\texttt{udisksctl mount --options ro}, requiring zero \texttt{sudo}) achieved $155.2\,\mu$s \texttt{O\_DIRECT} random reads, making NVMe-resident Engram lookups virtually free relative to multi-millisecond token decode times.
+
+\subsection{Model Suite and Exact GGUF Tensor Anatomy}
+To test whether our systems findings generalize across fundamentally different architectures, we parse exact per-tensor footprints from GGUF headers (Table~\ref{tab:models}):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+    \item \textbf{\texttt{Qwen4-35B-A3B} (55.5B total, 3B active):} Combines 30 linear-time Gated DeltaNet \cite{yang2025gateddeltanet} layers and 10 sparse attention (QSA) layers with 256 routed experts ($k=8$ active) plus a $10.73$\,GiB (20.5B parameter) \texttt{IQ4\_NL} N-gram Engram table loaded lazily via \texttt{--ple -lzm on}. Crucially, 100\% of its always-active \emph{Hot Spine} (attention, GDN, shared experts, routers, and \texttt{output.weight}) totals only \textbf{$1{,}641.3$\,MiB} (\texttt{UD-IQ1\_M}) or \textbf{$1{,}778.7$\,MiB} (\texttt{UD-IQ2\_XXS}), fitting cleanly beneath Windows' $2.1$\,GiB WDDM cliff, while its 40 routed expert layers total $8{,}544$\,MiB ($\approx\!214$\,MiB/layer) and $9{,}296$\,MiB ($\approx\!232$\,MiB/layer), respectively. Offloading unused built-in MTP layer \texttt{blk.40} ($464.2$\,MiB) to CPU when not using MTP recovers $464$\,MiB of GPU memory.
+    \item \textbf{\texttt{Muse-Glimmer-1.5-30B} (\texttt{UD-IQ2\_XXS}, 30B dense):} 52 dense layers ($9{,}679.4$\,MiB GPU footprint excluding $551.1$\,MiB CPU \texttt{token\_embd}; $\approx\!175.5$\,MiB/layer). Its stock \texttt{DFlash-2} drafter (\texttt{Q4\_K\_M}, $1{,}784.2$\,MiB) leaves dynamic convolution projections in BF16 ($211$\,MiB); we re-quantized it locally via \texttt{llama-quantize --allow-requantize} to \texttt{Q3\_K\_S} ($1{,}137.2$\,MiB, $-36.3\%$) and \texttt{Q2\_K} ($953.9$\,MiB, $-46.5\%$).
+    \item \textbf{\texttt{Inkling-2-Mini} (\texttt{UD-IQ3\_XXS}, 26.4B $3\times$-looped MoE):} $11{,}123$\,MiB total ($248.5$\,MiB CPU \texttt{token\_embd}, $303.7$\,MiB \texttt{output.weight}, 24 physical blocks averaging $440$\,MiB/block, 128 experts $k=8$, $5/6$ sliding-window attention $W=1024$). Middle blocks \texttt{blk.6..17} execute three times per token (48 effective layers) with low-rank cross-pass loop controllers, paired with \texttt{dspark-Inkling-2-Mini-Q8\_0} ($480.5$\,MiB).
+    \item \textbf{\texttt{Nanbeige4.3-3B} (\texttt{Q4\_K\_M}, 3B dense):} $2{,}261$\,MiB full-attention dense control baseline.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Evaluated model suite with exact GGUF memory anatomy (excluding CPU-resident \texttt{token\_embd}).}
+\label{tab:models}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llllrrr@{}}
+\toprule
+\textbf{Model (Quantization)} & \textbf{Architecture} & \textbf{Active / Total} & \textbf{Draft / Sidecar} & \textbf{GPU Weights} & \textbf{NVMe Sidecar} & \textbf{Eff.\ Layers} \\
+\midrule
+\texttt{Nanbeige4.3-3B} (\texttt{Q4\_K\_M}) & Dense Full-Attn & 3B / 3B & None & $2{,}261$\,MiB & 0 & 36 \\
+\texttt{Qwen4-35B-A3B} (\texttt{UD-IQ1\_M}) & 30 GDN + 10 QSA, 256E & 3B / 55.5B & MTP ($464$\,M) / DFlash ($219$\,M) & $10{,}185$\,MiB & $10.73$\,GiB & 40 \\
+\texttt{Qwen4-35B-A3B} (\texttt{UD-IQ2\_XXS}) & 30 GDN + 10 QSA, 256E & 3B / 55.5B & MTP ($464$\,M) / DFlash ($219$\,M) & $11{,}075$\,MiB & $10.73$\,GiB & 40 \\
+\texttt{Muse-Glimmer-1.5-30B} (\texttt{UD-IQ2\_XXS}) & Dense Transformer & 30B / 30B & DFlash-2 (\texttt{Q4/Q3/Q2}) & $9{,}679$\,MiB & 0 & 52 \\
+\texttt{Inkling-2-Mini} (\texttt{UD-IQ3\_XXS}) & $3\times$-Looped MoE, 128E & $\approx\!3$B / 26.4B & DSpark (\texttt{Q8\_0}, $481$\,M) & $10{,}863$\,MiB & 0 & 48 (24 phys) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Measurement Hygiene \& Deterministic 12-Task Evaluation Harness}
+All measurements run through a single cross-platform harness (\texttt{bench/harness.py}) logging full \texttt{-lv 4} server traces, VRAM/GTT sysfs or WDDM counters, host RAM availability, and per-probe timings to immutable JSONL files. On Windows, we strip 12 detected implicit Vulkan overlay layers (OBS, Steam, RTSS, Radeon overlays) via \texttt{VK\_LOADER\_LAYERS\_DISABLE=\textasciitilde{}implicit\textasciitilde{}} and pass \texttt{--cache-ram 0} to prevent \texttt{llama-server}'s default 8\,GiB prompt cache from triggering mid-run WDDM paging. On both platforms, KV caches use \texttt{-fa on -ctk q8\_0 -ctv q8\_0 -fit off}.
+
+\textbf{Speed Probes (\texttt{mode=perf}):} After an 8-token warmup, every configuration executes three deterministic probes (\texttt{enable\_thinking=false}, greedy): \texttt{code\_short} (192 tokens, Red-Black Tree in Python), \texttt{prose\_short} (192 tokens, technical systems explanation), and \texttt{filled\_1k} ($\approx\!1{,}460$ prompt tokens of non-repetitive technical prose + 128 generated code tokens).
+
+\textbf{Auto-Graded Quality $\times$ Wall-Clock Gauntlet (\texttt{mode=eval}):} Because raw \texttt{tok/s} ignores reasoning verbosity, quantization degradation, and context collapse, we evaluate models on 12 deterministic auto-graded tasks (\texttt{bench/eval\_tasks.py}):
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+    \item \textbf{Executable Python Coding \& Debugging (4 tasks):} \texttt{code\_weighted\_intervals} (DP), \texttt{code\_expr\_parser} (recursive-descent arithmetic parser), \texttt{code\_state\_dijkstra} (shortest path with state constraints), and \texttt{code\_lru\_ttl\_debug} (fixing concurrency/expiry bugs), graded by isolated subprocess unit tests.
+    \item \textbf{Hard Multi-Step Math (4 tasks):} \texttt{math\_mod\_pow\_sum}, \texttt{math\_derangement\_constrained} (exact answer 212), \texttt{math\_expected\_rolls} (Markov chain), and \texttt{math\_diophantine\_grid}, graded by exact parsed numeric equality.
+    \item \textbf{Strict JSON \& Tool-Calling (2 tasks):} \texttt{json\_tool\_plan} and \texttt{json\_multi\_tool\_extract}, graded by strict JSON schema validation plus automated tail repetition-loop detection.
+    \item \textbf{10.6K-Token Multi-File Repository Comprehension (2 tasks):} A $10{,}586$-token synthetic 25-module Python codebase containing a buried audit token + salt (\texttt{longctx\_needle\_token}) and a subtle quorum off-by-one bug requiring a subprocess-tested patch (\texttt{longctx\_bug\_fix}).
+\end{enumerate}
+Matched sampling parameters (\texttt{temperature=0.6}, \texttt{max\_tokens=1536}, \texttt{--reasoning-budget 768} for Core-10 / \texttt{512} for 10.6K; \texttt{--reasoning-effort low --reasoning-budget 384} for \texttt{Muse-Glimmer}) ensure every model closes its thinking block cleanly.

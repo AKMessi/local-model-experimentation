@@ -1,0 +1,119 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[margin=0.80in,top=0.82in,bottom=0.82in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks,colorlinks=true,linkcolor=NavyBlue,citecolor=NavyBlue,urlcolor=TealAccent]{hyperref}
+
+\emergencystretch=2.5em
+\renewcommand{\_}{\textunderscore\penalty50\hspace{0pt}}
+
+\definecolor{NavyBlue}{HTML}{1D4ED8}
+\definecolor{TealAccent}{HTML}{0F766E}
+\definecolor{SlateDark}{HTML}{0F172A}
+\definecolor{SlateMuted}{HTML}{475569}
+\definecolor{BoxBg}{HTML}{F8FAFC}
+\definecolor{BoxRule}{HTML}{CBD5E1}
+\definecolor{CodeBg}{HTML}{F1F5F9}
+\definecolor{RowHi}{HTML}{EFF6FF}
+
+% Clean section typography
+\titleformat{\section}{\large\bfseries\sffamily\color{SlateDark}}{\thesection}{0.7em}{}[\vspace{-4pt}\rule{\linewidth}{0.4pt}]
+\titleformat{\subsection}{\normalsize\bfseries\sffamily\color{SlateDark}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\small\bfseries\sffamily\color{SlateMuted}}{\thesubsubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+
+\captionsetup{font=small,labelfont={bf,sf},labelsep=period,skip=5pt}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{CodeBg},
+  frame=single,
+  rulecolor=\color{BoxRule},
+  breaklines=true,
+  columns=flexible,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  aboveskip=6pt,
+  belowskip=6pt
+}
+
+\newenvironment{findingbox}[1]{%
+  \par\medskip\noindent
+  \begin{center}
+  \begin{tabular}{|p{0.955\linewidth}|}
+  \hline
+  \rowcolor{BoxBg}
+  \textbf{\sffamily\color{NavyBlue} #1}\\[3pt]
+}{%
+  \\ \hline
+  \end{tabular}
+  \end{center}\medskip
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\sffamily\color{SlateMuted} The Hidden Cliffs of Consumer LLM Inference (30B--55.5B on 4\,GB Dual-GPU Silicon)}
+\fancyhead[R]{\footnotesize\sffamily\color{SlateMuted} A. Kakad (2026)}
+\fancyfoot[C]{\footnotesize\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\begin{document}
+
+% Clean Preprint Title Block
+\thispagestyle{plain}
+\begin{center}
+  {\LARGE\bfseries\sffamily\color{SlateDark}
+  The Hidden Cliffs of Consumer LLM Inference:\\[4pt]}
+  {\large\bfseries\sffamily\color{SlateDark}
+  Four-Tier Heterogeneous Offloading, Frequency-Gated MoE Caching,\\[2pt]
+  and Speculative Dispatch Laws for 30B--55.5B Models on 4\,GB Dual-GPU Silicon\par}
+  \vspace{11pt}
+  {\large\bfseries Aaryan Kakad}\\[3pt]
+  {\small Independent Researcher \quad $\cdot$ \quad \texttt{kakadaaryan10@gmail.com}}\\[2pt]
+  {\small Code, Patches \& Raw Logs: \url{https://github.com/AKMessi/local-model-experimentation}}\\[1pt]
+  {\small Upstream Vulkan PR (\texttt{LGTM}): \href{https://github.com/ggml-org/llama.cpp/pull/36197}{\texttt{github.com/ggml-org/llama.cpp/pull/36197}}}\\[4pt]
+  {\small\color{SlateMuted} December 30, 2026}
+\end{center}
+\vspace{4pt}
+
+\begin{abstract}
+\noindent
+Deploying frontier 30B--55.5B language models locally on entry-level consumer PCs---such as a 4\,GB discrete GPU (AMD RX 6400 over PCIe 3.0 x4) paired with an integrated APU (Ryzen 3 3200G / Vega 8, 16\,GiB DDR4-3200) and an NVMe SSD---is widely assumed to be infeasible beyond 3B--8B dense models. Through a controlled, cross-OS systems investigation spanning Windows 11 (AMDVLK) and Ubuntu 26.04 (Mesa RADV) across four model architectures (\texttt{Qwen4-35B-A3B} 55.5B hybrid MoE + 20.5B NVMe Engram, \texttt{Muse-Glimmer-1.5-30B} dense + \texttt{DFlash-2}, \texttt{Inkling-2-Mini} 26.4B $3\times$-looped MoE + \texttt{DSpark}, and a 3B dense control), we uncover five undocumented hardware, driver, and runtime cliffs and eliminate them with concrete C++/Vulkan engine interventions.
+
+First, we expose an \emph{OS-driven placement inversion}: Windows WDDM silently demotes RX 6400 allocations past $\approx\!2.1$\,GiB (causing $5\times$--$8.4\times$ collapses despite \texttt{VK\_EXT\_memory\_budget} reporting $3.44$\,GiB free), whereas moving display output to Vega 8 under Linux Mesa RADV reclaims $4{,}077$\,MiB ($99.5\%$) of GDDR6 while imposing a $\approx\!2.0$\,ms/split cross-GPU penalty that shifts optimal placement from 82-split Hot-Spine (Windows) to 4-split Contiguous 100\%-GPU execution (Linux). Second, we contribute three engine fixes to \texttt{llama.cpp}: (i) \texttt{MMV\_SKIP\_EXPERT} across 17 non-fused Vulkan \texttt{mul\_mat\_vec} shaders (\texttt{PR \#36197}, approved \texttt{LGTM}), yielding $1.24\times$--$3.08\times$ skipped-slot kernel speedups with zero dense regression ($0.996\times$--$1.029\times$); (ii) \emph{CRF-gated MoE cache promotion} ($\tau = 12.0$), blocking $95.17\%$ of cold misses, cutting PCIe 3.0 x4 uploads by $15.0\times$--$18.6\times$ ($12.1 \rightarrow 0.65$\,MiB/tok across $52{,}500$ lookups), sustaining a $61.16\%$ GDDR6 hit rate from $160$\,MiB, and lifting 55.5B decode by $+10.0\%$; and (iii) a 1-line upstream multi-GPU \texttt{layer\_reuse} bug fix for \texttt{inkling2\_loop} plus \emph{Loop-Aware Placement} (\texttt{LLAMA\_LOOP\_CORE\_FIRST=1}), doubling fast-VRAM effective passes ($24/48$ vs.\ $12$--$15/48$) and yielding $+9.3\%$ prefill over 100\%-GPU naive splitting and $2.32\times$ wall-clock speedups under 1-CPU budgets. Third, we quantify two speculative decoding physics laws on consumer Vulkan silicon: \emph{MoE Expert-Union Bandwidth Amplification} explains why speculative verification boosts 30B dense decoding by $+92\%$ ($2.30 \rightarrow 4.41$\,tok/s) yet loses on both 256-expert and 128-expert MoEs even at $96.9\%$ acceptance, while crossing batch size $B = 8 \rightarrow 9$ ($K = 6 \rightarrow 8$) triggers a $2.42\times$ Vulkan mat-vec-to-GEMM dispatch cliff ($4.28 \rightarrow 1.77$\,tok/s at $92.5\%$ acceptance).
+
+On a deterministic 12-task auto-graded coding, math, JSON, and 10.6K-token multi-file repository gauntlet, our stack establishes a \emph{three-tier local frontier}: (1) 55.5B \texttt{Qwen4-35B-A3B} runs 100\% on GPU at \textbf{12.20\,tok/s} decode, \textbf{75.8--76.0\,tok/s} prefill ($4.05\times$ faster than Windows, $17\times$ faster than the 3B baseline's quadratic collapse), \textbf{2/2 PASS} on 10.6K repository tasks, and \textbf{32K context} at \textbf{11.89\,tok/s}; (2) 26.4B looped \texttt{Inkling-2-Mini} scores \textbf{8/12} ($7/10$ Core-10) at $5.6$\,tok/s; and (3) 30B dense \texttt{Muse-Glimmer-1.5} + 100\%-GPU \texttt{DFlash-2} ($K=4$) achieves a perfect \textbf{10/10 (100.0\%)} on Core-10 at $2.8$--$4.41$\,tok/s.
+\end{abstract}
+
+\input{sections/sec1_intro}
+\input{sections/sec2_setup}
+\input{sections/sec3_cliffs}
+\input{sections/sec4_engine}
+\input{sections/sec5_speculative}
+\input{sections/sec6_gauntlet}
+\input{sections/sec7_discussion}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\appendix
+\input{sections/sec8_appendix}
+
+\end{document}

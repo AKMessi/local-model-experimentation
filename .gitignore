@@ -15,9 +15,16 @@ llama.cpp-pr-vulkan-skip/
 llama.cpp*/
 
 # Model weights
+models-linux/
 *.gguf
 *.gguf_file
 *.bin
+
+# LaTeX build logs / intermediates
+paper/main.log
+paper/main.blg
+paper/main.aux
+paper/main.out
 
 # Python cache
 __pycache__/

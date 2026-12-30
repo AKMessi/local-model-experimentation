@@ -1,0 +1,99 @@
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 2b7cb6b..d29237a 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1996,6 +1996,82 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         pimpl->dev_layer[il] = get_layer_buft_list(il);
+     }
+ 
++    // Loop-Aware Heterogeneous Multi-GPU Placement (opt-in via LLAMA_LOOP_CORE_FIRST=1):
++    // When a looped model reuses physical layers across multiple passes (layer_reuse non-empty),
++    // prioritize placing highest-multiplicity (looped core) physical layers on GPU 0 (fastest VRAM)
++    // and lowest-multiplicity (1x prelude/exit) layers on secondary GPUs / CPU, while preserving exact
++    // per-device layer quotas and keeping Pass 2..N KV/recurrent caches co-located via layer_reuse.
++    const char * env_loop_core_first = std::getenv("LLAMA_LOOP_CORE_FIRST");
++    if (env_loop_core_first && std::atoi(env_loop_core_first) > 0 && !layer_reuse.empty() && n_devices() >= 2 && act_gpu_layers > 0) {
++        std::vector<int> pass_count(n_layer_all, 1);
++        for (uint32_t src : layer_reuse) {
++            if (src < (uint32_t) n_layer_all) {
++                pass_count[src]++;
++            }
++        }
++        std::vector<int> gpu_quota(n_devices(), 0);
++        int cpu_quota = 0;
++        for (int il = 0; il < n_layer_all; ++il) {
++            if (pimpl->dev_layer[il].dev == cpu_dev) {
++                cpu_quota++;
++            } else {
++                for (size_t d = 0; d < n_devices(); ++d) {
++                    if (pimpl->dev_layer[il].dev == devices[d].dev) {
++                        gpu_quota[d]++;
++                        break;
++                    }
++                }
++            }
++        }
++
++        // Assign lowest-multiplicity layers to CPU first (contiguous with token_embd on CPU)
++        std::vector<int> cpu_order(n_layer_all);
++        std::iota(cpu_order.begin(), cpu_order.end(), 0);
++        std::stable_sort(cpu_order.begin(), cpu_order.end(), [&](int a, int b) {
++            return pass_count[a] < pass_count[b];
++        });
++        std::vector<bool> on_cpu(n_layer_all, false);
++        for (int i = 0; i < cpu_quota; ++i) {
++            const int il = cpu_order[i];
++            on_cpu[il] = true;
++            pimpl->dev_layer[il] = { cpu_dev, &pimpl->cpu_buft_list };
++        }
++
++        // Assign highest-multiplicity (looped core) layers to GPU 0, GPU 1, ...
++        std::vector<int> gpu_layers;
++        gpu_layers.reserve(n_layer_all - cpu_quota);
++        for (int il = 0; il < n_layer_all; ++il) {
++            if (!on_cpu[il]) {
++                gpu_layers.push_back(il);
++            }
++        }
++        std::stable_sort(gpu_layers.begin(), gpu_layers.end(), [&](int a, int b) {
++            return pass_count[a] > pass_count[b];
++        });
++        size_t pos = 0;
++        for (size_t d = 0; d < n_devices(); ++d) {
++            auto * dev = devices[d].dev;
++            for (int k = 0; k < gpu_quota[d] && pos < gpu_layers.size(); ++k, ++pos) {
++                pimpl->dev_layer[gpu_layers[pos]] = { dev, &pimpl->gpu_buft_list.at(dev) };
++            }
++        }
++
++        LLAMA_LOG_INFO("%s: LLAMA_LOOP_CORE_FIRST=1 active (n_phys=%d, reuse=%zu, cpu=%d): ",
++            __func__, n_layer_all, layer_reuse.size(), cpu_quota);
++        for (size_t d = 0; d < n_devices(); ++d) {
++            int eff_passes = 0;
++            int n_phys_d = 0;
++            for (int il = 0; il < n_layer_all; ++il) {
++                if (pimpl->dev_layer[il].dev == devices[d].dev) {
++                    n_phys_d++;
++                    eff_passes += pass_count[il];
++                }
++            }
++            LLAMA_LOG_INFO("%s=%d phys (%d eff passes)%s",
++                ggml_backend_dev_name(devices[d].dev), n_phys_d, eff_passes, d + 1 < n_devices() ? ", " : "\n");
++        }
++    }
++
+     // assign the output layer
+     pimpl->dev_output = get_layer_buft_list(n_layer_all);
+ 
+diff --git a/src/models/inkling2-loop.cpp b/src/models/inkling2-loop.cpp
+index bfcac25..de03571 100644
+--- a/src/models/inkling2-loop.cpp
++++ b/src/models/inkling2-loop.cpp
+@@ -30,6 +30,7 @@ void llama_model_inkling2_loop::load_arch_hparams(llama_model_loader & ml) {
+     hparams.n_layer_all = n_slot;
+     for (int il = n_phys; il < (int) n_slot; ++il) {
+         const int p = layer_phys(il);
++        layer_reuse.push_back(p);
+         hparams.n_head_arr[il]        = hparams.n_head_arr[p];
+         hparams.n_head_kv_arr[il]     = hparams.n_head_kv_arr[p];
+         hparams.n_ff_arr[il]          = hparams.n_ff_arr[p];

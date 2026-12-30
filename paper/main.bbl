@@ -1,0 +1,97 @@
+\begin{thebibliography}{12}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Alizadeh et~al.(2024)Alizadeh, Mirzadeh, Belenko, Khatamifard, Cho,
+  Mundo, Rastegari, and Farajtabar]{alizadeh2024llmflash}
+Keivan Alizadeh, Seyed~Iman Mirzadeh, Dmitry Belenko, Ali Khatamifard, Minsik
+  Cho, Carlo C.~Del Mundo, Mohammad Rastegari, and Mehrdad Farajtabar.
+\newblock {LLM} in a flash: Efficient large language model inference with
+  limited memory.
+\newblock In \emph{Proceedings of the 62nd Annual Meeting of the Association
+  for Computational Linguistics (ACL)}, 2024.
+
+\bibitem[Chen et~al.(2025)Chen, Xie, Zhang, Tang, Wang, Dong, Chen, Yuan, Lin,
+  Qiu, Zhu, Ou, Liao, Chen, Ai, Wu, and Zhang]{chen2025ktransformers}
+Hongtao Chen, Weiyu Xie, Boxin Zhang, Jingqi Tang, Jiahao Wang, Jianwei Dong,
+  Shaoyuan Chen, Ziwei Yuan, Chen Lin, Chengyu Qiu, Yuening Zhu, Qingliang Ou,
+  Jiaqi Liao, Xianglin Chen, Zhiyuan Ai, Yongwei Wu, and Mingxing Zhang.
+\newblock {KTransformers}: Unleashing the full potential of {CPU/GPU} hybrid
+  inference for {MoE} models.
+\newblock \emph{arXiv preprint arXiv:2507.01564}, 2025.
+
+\bibitem[{DeepSeek-AI}(2024)]{deepseek2024v3}
+{DeepSeek-AI}.
+\newblock {DeepSeek-V3} technical report.
+\newblock \emph{arXiv preprint arXiv:2412.19437}, 2024.
+
+\bibitem[Eliseev and Mazur(2023)]{eliseev2023moe}
+Artyom Eliseev and Denis Mazur.
+\newblock Fast inference of mixture-of-experts language models with offloading.
+\newblock \emph{arXiv preprint arXiv:2312.17238}, 2023.
+
+\bibitem[Gerganov and {llama.cpp contributors}(2026)]{llamacpp2026}
+Georgi Gerganov and {llama.cpp contributors}.
+\newblock {llama.cpp}: {LLM} inference in {C/C++}.
+\newblock \url{https://github.com/ggml-org/llama.cpp}, 2026.
+\newblock Tested against master commits \texttt{de96f03cd}, \texttt{fb89eb9},
+  \texttt{b20d25c}, and \texttt{3234c40}.
+
+\bibitem[Gloeckle et~al.(2024)Gloeckle, Moubayed, Firat, Lample, and
+  Synnaeve]{gloeckle2024mtp}
+Fabian Gloeckle, Badr~Al Moubayed, Orhan Firat, Guillaume Lample, and Gabriel
+  Synnaeve.
+\newblock Better \& faster large language models via multi-token prediction.
+\newblock In \emph{Proceedings of the 41st International Conference on Machine
+  Learning (ICML)}, 2024.
+
+\bibitem[Kakad(2026)]{kakad2026pr36197}
+Aaryan Kakad.
+\newblock {llama.cpp PR \#36197}: \texttt{vulkan : skip weight reads for -1
+  expert IDs in mul\_mat\_vec}.
+\newblock \url{https://github.com/ggml-org/llama.cpp/pull/36197}, December
+  2026.
+\newblock Reviewed and approved (\texttt{LGTM}) by \texttt{jeffbolznv}.
+
+\bibitem[Lee et~al.(2001)Lee, Choi, Kim, Noh, Min, Cho, and Kim]{lee2001lrfu}
+Donghee Lee, Jongmoo Choi, Jong-Hun Kim, Sam~H. Noh, Sang~Lyul Min, Yookun Cho,
+  and Chong~Sang Kim.
+\newblock {LRFU}: A spectrum of policies that subsumes the least recently used
+  and least frequently used policies.
+\newblock \emph{IEEE Transactions on Computers}, 50\penalty0 (12):\penalty0
+  1352--1361, December 2001.
+
+\bibitem[Leviathan et~al.(2023)Leviathan, Kalman, and
+  Matias]{leviathan2023speculative}
+Yaniv Leviathan, Matan Kalman, and Yossi Matias.
+\newblock Fast inference from transformers via speculative decoding.
+\newblock In \emph{Proceedings of the 40th International Conference on Machine
+  Learning (ICML)}, 2023.
+
+\bibitem[Sheng et~al.(2023)Sheng, Zheng, Yuan, Li, Ryabinin, Fu, Xie, Chen,
+  Barrett, Gonzalez, Liang, R{\'e}, Stoica, and Zhang]{sheng2023flexgen}
+Ying Sheng, Lianmin Zheng, Binhang Yuan, Zhuohan Li, Max Ryabinin, Daniel~Y.
+  Fu, Zhiqiang Xie, Beidi Chen, Clark Barrett, Joseph~E. Gonzalez, Percy Liang,
+  Christopher R{\'e}, Ion Stoica, and Ce~Zhang.
+\newblock {FlexGen}: High-throughput generative inference of large language
+  models with a single {GPU}.
+\newblock In \emph{Proceedings of the 40th International Conference on Machine
+  Learning (ICML)}, 2023.
+
+\bibitem[Song et~al.(2024)Song, Mi, Xie, and Chen]{song2024powerinfer}
+Yixin Song, Zeyu Mi, Haotong Xie, and Haibo Chen.
+\newblock {PowerInfer}: Fast large language model serving with a consumer-grade
+  {GPU}.
+\newblock In \emph{Proceedings of the ACM SIGOPS 30th Symposium on Operating
+  Systems Principles (SOSP)}, 2024.
+
+\bibitem[Yang et~al.(2025)Yang, Kautz, and Hatamizadeh]{yang2025gateddeltanet}
+Songlin Yang, Jan Kautz, and Ali Hatamizadeh.
+\newblock Gated delta networks: Improving {Mamba2} with delta rule.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2025.
+
+\end{thebibliography}

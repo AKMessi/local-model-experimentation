@@ -1,0 +1,143 @@
+\section{Engine-Level Systems Contributions to \texttt{llama.cpp}}
+\label{sec:engine}
+
+Beyond driver-aware placement, profiling exposed three concrete inefficiencies and bugs in upstream \texttt{llama.cpp}'s Vulkan kernels, MoE cache admission policy, and looped-transformer multi-GPU loader. We implement and validate clean C++/GLSL fixes for all three.
+
+\subsection{\texttt{MMV\_SKIP\_EXPERT}: Eliminating Redundant Weight Reads in 17 Vulkan Shaders (\texttt{PR \#36197})}
+\label{sec:mmvskip}
+
+\paragraph{Root Cause.}
+When \texttt{llama-moe-cache} or expert-masked MoE layers partition active experts across devices, skipped slots are encoded via sentinel expert ID \texttt{-1}. While upstream's newer fused shader (\texttt{mul\_mat\_vec\_moe.comp}) guarded \texttt{if (expert >= 0)}, all \textbf{17 non-fused \texttt{ggml-vulkan} \texttt{mul\_mat\_vec*.comp} shaders} (covering \texttt{F16}, \texttt{Q4\_0}, \texttt{Q2\_K}--\texttt{Q6\_K}, \texttt{IQ1\_S/M}, \texttt{IQ2\_*}, \texttt{IQ3\_*}, \texttt{IQ4\_XS}, \texttt{TQ1\_0/2\_0}) inherited a fallback in \texttt{mul\_mat\_vec\_base.glsl}:
+\begin{lstlisting}[language=C]
+expert_skip = (expert == -1);
+expert_id   = expert_skip ? 0 : uint(expert);  // clamps -1 to Expert 0!
+\end{lstlisting}
+Every workgroup assigned a skipped slot still initialized IQ lookup tables in shared memory, streamed and dequantized \emph{all weights of Expert~0} from VRAM/DDR4, executed the full dot product and subgroup reduction, and only discarded the sum on the final line (\texttt{if (expert\_skip) value = 0}).
+
+\paragraph{Uniform Workgroup Early Exit.}
+Because \texttt{expert\_i0 = gl\_WorkGroupID.y} is dynamically uniform across the entire workgroup, our \texttt{skip\_expert(first\_row)} helper in \texttt{mul\_mat\_vec\_base.glsl} checks \texttt{expert == -1} at the entry of \texttt{main()} across all 17 shaders, zeroes output rows through \texttt{store\_result()} (preserving \texttt{bf16} outputs and fused epilogues bit-for-bit), and returns immediately with \emph{zero weight reads, zero dequantization ALU, and zero barriers}. When \texttt{expert >= 0}, it caches \texttt{expert\_id} for \texttt{get\_offsets()} and removes the redundant \texttt{expert\_skip} branch at store time.
+
+\paragraph{Verification \& Real-Model Parity.}
+Submitted as upstream \texttt{ggml-org/llama.cpp\#36197} (reviewed and approved \texttt{LGTM} by \texttt{jeffbolznv} \cite{kakad2026pr36197}), the patch passed all \textbf{3,706/3,706} \texttt{test-backend-ops} correctness tests (\texttt{MUL\_MAT\_ID}, \texttt{MUL\_MAT\_ID\_FUSION}, \texttt{MUL\_MAT\_ID\_SHARED} across both RX 6400 and Vega 8, where skipped slots are pre-filled with \texttt{NaN}). Alternating \texttt{test-backend-ops perf} benchmarks across five shader families (\texttt{F16}, \texttt{Q4\_0}, \texttt{Q4\_K}, \texttt{IQ1\_M}, \texttt{IQ4\_XS}; $n \in \{1, 2, 4\}$ with $37.5\%$--$68.75\%$ masked slots) achieved \textbf{$1.24\times$--$2.76\times$ speedup on RX 6400} and \textbf{$1.32\times$--$3.08\times$ on Vega 8} (Figure~\ref{fig:crf_mmv}b, Table~\ref{tab:pr36197}), while maintaining \textbf{$0.996\times$--$1.029\times$} zero-regression parity on real-model \texttt{llama-bench} (\texttt{Qwen3.5-0.8B}, \texttt{Nanbeige4.3-3B}) and \textbf{$0.98\times$--$1.08\times$} on real \texttt{Qwen4-35B-A3B} \texttt{MUL\_MAT\_ID\_VEC} kernels (\texttt{GGML\_VK\_PERF\_LOGGER=1}).
+
+\begin{table}[t]
+\centering
+\caption{Selected alternating \texttt{test-backend-ops perf} results ($n=2$, $68.75\%$ skipped slots, $\mu$s/run) and real-model \texttt{llama-bench} parity for \texttt{MMV\_SKIP\_EXPERT} (\texttt{PR \#36197}). Full 60-case table in \texttt{results/pr1\_jeffbolznv\_reply.md}.}
+\label{tab:pr36197}
+\small
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+\textbf{Kernel / Real-Model Test} & \multicolumn{3}{c}{\textbf{RX 6400 (RDNA 2, warp 32)}} & \multicolumn{3}{c}{\textbf{Vega 8 (GCN 5, warp 64)}} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7}
+ & Before & After & Speedup & Before & After & Speedup \\
+\midrule
+\texttt{MUL\_MAT\_ID} \texttt{f16} ($512\!\times\!2048, n\!=\!2$, \texttt{skip=1}) & $79.99\,\mu$s & $28.95\,\mu$s & $\mathbf{2.76\times}$ & $992.79\,\mu$s & $322.92\,\mu$s & $\mathbf{3.07\times}$ \\
+\texttt{MUL\_MAT\_ID} \texttt{q4\_K} ($512\!\times\!2048, n\!=\!2$, \texttt{skip=1}) & $63.34\,\mu$s & $30.10\,\mu$s & $\mathbf{2.10\times}$ & $275.84\,\mu$s & $100.81\,\mu$s & $\mathbf{2.74\times}$ \\
+\texttt{MUL\_MAT\_ID} \texttt{iq1\_m} ($512\!\times\!2048, n\!=\!2$, \texttt{skip=1}) & $49.00\,\mu$s & $19.01\,\mu$s & $\mathbf{2.58\times}$ & $360.82\,\mu$s & $131.73\,\mu$s & $\mathbf{2.74\times}$ \\
+\texttt{MUL\_MAT\_ID} \texttt{iq1\_m} ($2048\!\times\!512, n\!=\!2$, \texttt{skip=1}) & $133.84\,\mu$s & $55.55\,\mu$s & $\mathbf{2.41\times}$ & $1231.31\,\mu$s & $439.19\,\mu$s & $\mathbf{2.80\times}$ \\
+\texttt{MUL\_MAT\_ID} \texttt{iq4\_xs} ($2048\!\times\!512, n\!=\!2$, \texttt{skip=1}) & $241.83\,\mu$s & $133.47\,\mu$s & $\mathbf{1.81\times}$ & $837.19\,\mu$s & $317.40\,\mu$s & $\mathbf{2.64\times}$ \\
+\midrule
+\texttt{llama-bench} \texttt{Qwen3.5-0.8B} \texttt{tg128} (real, \texttt{skip=0}) & $132.76$\,t/s & $133.13$\,t/s & $1.003\times$ & $55.60$\,t/s & $55.74$\,t/s & $1.003\times$ \\
+\texttt{llama-bench} \texttt{Nanbeige4.3-3B} \texttt{tg128} (real, \texttt{skip=0}) & $26.09$\,t/s & $26.10$\,t/s & $1.000\times$ & $8.52$\,t/s & $8.77$\,t/s & $1.029\times$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{CRF-Gated MoE Cache Promotion (\texorpdfstring{$\tau = 12.0$}{tau = 12.0}) and Dual-Vulkan \texttt{IGPU\_BACKING}}
+\label{sec:crf}
+
+\paragraph{The Blind-Promotion Thrashing Flaw.}
+Upstream \texttt{llama-moe-cache.cpp} already maintains an LRFU-style \cite{lee2001lrfu} decayed Combined Recency and Frequency score $\mathrm{crf}[e]$ for every expert $e$ (half-life $hl = 128$ tokens) to choose eviction victims, yet decides \emph{admission} blindly via a fixed fraction (\texttt{--moe-cache-cpu-share}). On fine-grained 256-expert MoEs (\texttt{Qwen4}, \texttt{DeepSeek-V3} \cite{deepseek2024v3}), heavy-tailed Zipf routing produces frequent one-shot cold misses ($\mathrm{crf}[e] \approx 1.0$). Blindly uploading these over PCIe 3.0 x4 ($\approx\!3.5$\,GB/s) transfers \textbf{$12.1$\,MiB/tok} ($6{,}052$\,MiB over 500 tokens!) while evicting genuinely hot experts from GDDR6.
+
+\paragraph{Frequency-Gated Admission Policy.}
+In \texttt{moe\_cache\_lru::plan()}, we introduce an admission threshold $\tau$ (\texttt{LLAMA\_MOE\_CACHE\_PROMO\_MIN\_CRF}):
+\begin{equation}
+\label{eq:crf}
+\text{Miss}(e) \mapsto
+\begin{cases}
+\text{execute on backing tier (zero PCIe upload, zero eviction)} & \text{if } \mathrm{crf}[e] < \tau, \\
+\text{promote } e \text{ to Tier~0 GDDR6 (evict } \arg\min_{j \in \mathcal{C}} \mathrm{crf}[j]\text{)} & \text{if } \mathrm{crf}[e] \ge \tau.
+\end{cases}
+\end{equation}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_crf_and_mmvskip.pdf}
+\caption{(a) Controlled CRF threshold sweep on Windows 55.5B \texttt{Qwen4} (\texttt{33 V1 + 7 CPU + 200\,MiB RX cache}) plus long-horizon 52.5K-lookup gauntlet trace: $\tau=12.0$ cuts PCIe uploads $15.0\times$--$18.6\times$ while lifting decode $+10.0\%$. (b) \texttt{PR \#36197} \texttt{MMV\_SKIP\_EXPERT} kernel speedups ($1.81\times$--$3.07\times$ at $n=2$).}
+\label{fig:crf_mmv}
+\end{figure}
+
+\paragraph{Controlled A/B and Long-Horizon Proof.}
+As shown in Figure~\ref{fig:crf_mmv}a and Table~\ref{tab:crf}, setting $\tau=1.8$ is too permissive for $hl=128$ (still churning $6{,}592$\,MiB), $\tau=6.0$ cuts uploads $2.3\times$ ($2{,}634$\,MiB, boosting code decode to $9.28$\,tok/s), and \textbf{$\tau=12.0$} slashes PCIe traffic by \textbf{$15.0\times$} ($6{,}052 \rightarrow 404.1$\,MiB, $6{,}979 \rightarrow 466$ promotions), lifting prose decode by \textbf{$+10.0\%$} ($10.18 \rightarrow 11.20$\,tok/s) and cutting filled-1K wall time from $72.05 \rightarrow 68.29$\,s ($68.14$\,s with $35$\,V1 + $5$\,CPU). Across our entire \textbf{10,500+ token Windows evaluation gauntlet ($52{,}500$ layer lookups)} with only \textbf{$160$\,MiB} of RX 6400 cache ($14\%$ of the 5 CPU layers' $1{,}280$ routed experts), $\tau=12.0$ recorded $257{,}171$ hits vs.\ $163{,}308$ misses ($155{,}426$ backing, $7{,}882$ promoted): a sustained \textbf{$61.16\%$ GDDR6 hit rate}, \textbf{$95.17\%$ cold-miss blocking}, and an \textbf{$18.6\times$ long-horizon PCIe bandwidth reduction} ($12.1 \rightarrow 0.65$\,MiB/tok).
+
+\begin{table}[t]
+\centering
+\caption{Controlled A/B ablation of \texttt{MMV\_SKIP\_EXPERT}, CRF admission threshold $\tau$, and Dual-Vulkan \texttt{IGPU\_BACKING=1} on Windows 11 (\texttt{Qwen4-35B-A3B UD-IQ1\_M}, 55.5B, 200--250\,MiB RX 6400 cache).}
+\label{tab:crf}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+\textbf{Engine \& Cache Policy} & \textbf{PCIe Uploaded} & \textbf{Promotions} & \textbf{Code tg} & \textbf{Prose tg} & \textbf{1.46K pp / tg} & \textbf{1.46K Wall} \\
+\midrule
+Stock \texttt{llama.cpp} (\texttt{cs=0.25}, $\tau=0$, @3K) & $6{,}052.1$\,MiB ($1.0\times$) & $6{,}979$ & $8.57$ & $10.18$ & $24.71 / 9.81$ & $72.05$\,s \\
++ \texttt{MMV\_SKIP\_EXPERT} ($\tau=0$, @3K) & $6{,}052.1$\,MiB ($1.0\times$) & $6{,}979$ & $8.63$ & $10.41$ & $26.14 / 9.33$ & $69.47$\,s \\
++ \texttt{CRF} $\tau=1.8$ (@3K, too low) & $6{,}591.5$\,MiB ($0.9\times$) & $7{,}601$ & $8.70$ & $9.70$ & $25.90 / 9.74$ & $69.43$\,s \\
++ \texttt{CRF} $\tau=6.0$ (@3K) & $2{,}633.7$\,MiB ($2.3\times$) & $3{,}037$ & $\mathbf{9.28}$ & $10.74$ & $26.05 / 9.84$ & $68.96$\,s \\
+\rowcolor{RowHi}
+\textbf{+ \texttt{CRF} $\tau=12.0$ (@3K, Heavy-Hitter Gate)} & $\mathbf{404.1}$\,MiB ($\mathbf{15.0\times}$) & $\mathbf{466}$ & $9.03$ & $\mathbf{11.20}$ & $\mathbf{26.09 / 10.32}$ & $\mathbf{68.29}$\,s \\
+\rowcolor{RowHi}
+\textbf{Apex \texttt{35 V1 + 5 CPU} + \texttt{CRF} $\tau=12.0$} & \textbf{0.65\,MiB/tok ($\mathbf{18.6\times}$)} & $4.8\%$ misses & $\mathbf{9.73}$ & $11.12$ & $25.94 / \mathbf{10.72}$ & $\mathbf{68.14}$\,s \\
+\midrule
+\texttt{IGPU\_BACKING=1}, $\tau=1.8$ (V1 $\rightarrow$ V0) & $50.26$\,GiB (@12K) & --- & $3.27$ & $3.31$ & $25.37 / 3.32$ & $95.85$\,s \\
+\texttt{IGPU\_BACKING=1}, $\tau=12.0$ (V1 $\rightarrow$ V0) & $10.00$\,GiB ($5.0\times$) & --- & $6.49$ (\textbf{+98.5\%}) & $5.19$ & $25.73 / 5.20$ & $81.21$\,s \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Dual-Vulkan \texttt{IGPU\_BACKING=1} Diagnostic.}
+We also extended \texttt{llama-moe-cache.cpp} (\texttt{LLAMA\_MOE\_CACHE\_IGPU\_BACKING=1}) to back RX 6400's cache with Vega 8 (\texttt{GGML\_BACKEND\_DEVICE\_TYPE\_IGPU}) instead of CPU while keeping large-batch prefill natively on Vega 8 ($25.73$\,tok/s). Raising $\tau: 1.8 \rightarrow 12.0$ cut PCIe churn $5\times$ ($50.26 \rightarrow 10.00$\,GiB) and nearly doubled code decode ($3.27 \rightarrow 6.49$\,tok/s, $+98.5\%$). However, because \texttt{ggml-vulkan} lacks CUDA's in-graph cache ops (\texttt{ggml\_internal\_cache\_*}), the 33-layer synchronous host-side \texttt{copy()} barrier imposes a hard floor below CPU-backed hybrid execution ($11.20$\,tok/s), pinpointing asynchronous Vulkan transfer queues as the exact next upstream milestone.
+
+\subsection{Looped-Transformer Multi-GPU Bug Fix (\texttt{layer\_reuse}) \& Loop-Aware Placement}
+\label{sec:loopaware}
+
+\paragraph{Upstream Bug Discovery in \texttt{inkling2\_loop}.}
+\texttt{Inkling-2-Mini} stores 24 physical blocks (\texttt{blk.0..23}) and repeats middle blocks \texttt{blk.6..17} three times per token (48 virtual cache slots). Auditing \texttt{llama.cpp/src/\allowbreak{}models/\allowbreak{}inkling2-loop.cpp} against \texttt{glm-dsa.cpp} revealed that \texttt{inkling2\_loop::\allowbreak{}load\_arch\_hparams()} expanded \texttt{hparams.n\_layer\_all = 48} \emph{without} calling \texttt{layer\_reuse.push\_back(p)}. This omission caused two severe multi-GPU failures:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+    \item \texttt{llama\_model\_n\_layer\_offload()} returned \textbf{48 instead of 24}, distorting \texttt{-ts} ratios by $2\times$ (e.g., \texttt{-ts 8,16} attempted to load 16 physical blocks $\approx\!7$\,GiB onto a 4\,GB GPU).
+    \item \texttt{load\_tensors()} failed to mirror \texttt{pimpl->dev\_layer[24..47] = pimpl->dev\_layer[layer\_phys(il)]}, placing Pass~2 and Pass~3 KV caches and recurrent short-convolution states on the \emph{wrong GPU} relative to their shared physical weights.
+\end{enumerate}
+Adding the single missing line \texttt{layer\_reuse.push\_back(p);} (\texttt{patches/pr3\_inkling2\_loop\_layer\_reuse.patch}) immediately restored exact physical splitting (\texttt{offloaded 25/25}), co-located all 48 KV/conv slots with their weights, and enabled 7-split 100\%-GPU execution at \textbf{5.93\,tok/s} (Table~\ref{tab:inkling}).
+
+\paragraph{Loop-Aware Heterogeneous Multi-GPU Placement (\texttt{LLAMA\_LOOP\_CORE\_FIRST=1}).}
+Standard contiguous \texttt{-ts} splitting places $1\times$-executed prelude layers (\texttt{blk.0..5}) onto fast GPU~0 (RX 6400, 128\,GB/s), leaving $3\times$-looped core layers stranded on slow GPU~1 (Vega 8, 40\,GB/s). We generalize multi-GPU layer assignment in \texttt{llama-model.cpp} for \emph{any} model with non-empty \texttt{layer\_reuse}: we compute each physical layer's execution multiplicity $m_i = 1 + |\{j : \texttt{layer\_reuse}[j] = i\}|$, assign lowest-multiplicity layers ($m_i=1$, contiguous with CPU \texttt{token\_embd}) to CPU first when partial offload is active, and assign highest-multiplicity layers ($m_i=3$: \texttt{blk.6..13}) to GPU~0 first while preserving exact per-device layer quotas and mirroring \texttt{dev\_layer} across all loop passes.
+
+\begin{table}[t]
+\centering
+\caption{Controlled \texttt{Inkling-2-Mini} (26.4B, 24 phys $\rightarrow$ 48 eff.\ layers, \texttt{UD-IQ3\_XXS}) + \texttt{DSpark Q8\_0} results on Ubuntu 26.04 Mesa RADV (\texttt{-c 4096}, \texttt{q8\_0} KV).}
+\label{tab:inkling}
+\small
+\setlength{\tabcolsep}{3.8pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+\textbf{Configuration (\texttt{Inkling-2-Mini UD-IQ3\_XXS})} & \textbf{RX Passes} & \textbf{Free RAM} & \textbf{Code tg (acc)} & \textbf{Prose pp / tg} & \textbf{1.47K pp / tg} & \textbf{1.47K Wall} \\
+\midrule
+Naive 100\% GPU (9 RX + 15 V8, \texttt{layer\_reuse}) & $15 / 48$ & $4{,}884$\,M & $\mathbf{5.90}$ & $9.04 / \mathbf{5.93}$ & $24.25 / \mathbf{5.71}$ & $83.34$\,s \\
+Naive 1-CPU (8 RX + 15 V8 + 1 full CPU L) & $14 / 48$ & $4{,}976$\,M & $4.93$ & $9.15 / 5.11$ & $21.63 / 1.07$ & $186.99$\,s \\
+\rowcolor{RowHi}
+\textbf{\texttt{LOOP\_CORE\_FIRST=1} (8 core RX + \texttt{blk.0} MoE CPU)} & $\mathbf{24 / 48}$ & $\mathbf{6{,}211}$\,M & $4.92$ & $\mathbf{10.31} / 5.43$ & $\mathbf{26.50} / 5.22$ & $\mathbf{80.44}$\,s \\
+\midrule
+Naive 6 RX + \texttt{DSpark Q8\_0} ($K=4$, 4 CPU MoE) & $6 / 48$ & $6{,}295$\,M & $3.23$ ($38.5\%$) & $7.80 / 3.31$ & $18.53 / 4.02$ ($46.3\%$) & $111.30$\,s \\
+Loop-Aware 6 RX + \texttt{DSpark Q8\_0} ($K=6$, 4 CPU MoE) & $18 / 48$ & $5{,}920$\,M & $2.61$ ($29.2\%$) & $8.45 / 2.25$ & $20.55 / 2.37$ ($28.8\%$) & $126.02$\,s \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:inkling} shows the exact empirical trade-off: placing 8 looped core blocks (\texttt{blk.6..13} = $3{,}582$\,MiB, $24/48$ effective passes on RX 6400) while offloading only $1\times$-executed \texttt{blk.0} MoE experts ($349$\,MiB) to CPU (keeping all 48 attention/KV/conv layers 100\% on GPU) runs with \textbf{$6{,}211$\,MiB free RAM} (scaling cleanly to \texttt{-c 12288}, where 100\%-GPU Naive 9-RX OOMed at \texttt{-c 8192}), crushes matched 1-CPU Naive Contiguous by \textbf{$2.32\times$} on filled-1K wall time ($80.44$\,s vs.\ $186.99$\,s), and outperforms even 100\%-GPU Naive Contiguous on 1.47K prefill (\textbf{$+9.3\%$}, $26.50$ vs.\ $24.25$\,tok/s) and total wall time ($80.44$\,s vs.\ $83.34$\,s). On hosts with $\ge\!24$\,GB RAM (above Vega 8's $7{,}140$\,MiB TTM ceiling), \texttt{LLAMA\_LOOP\_CORE\_FIRST=1} runs 100\% GPU with only 8 splits.

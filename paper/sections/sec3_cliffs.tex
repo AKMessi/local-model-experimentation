@@ -1,0 +1,73 @@
+\section{OS and Driver Memory Cliffs: Windows WDDM vs.\ Linux Mesa RADV}
+\label{sec:cliffs}
+
+Before modifying a single line of engine code, controlled diagnostics revealed that OS memory managers and Vulkan drivers create severe, undocumented performance cliffs on 4\,GB dual-GPU systems---and that switching OS drivers \emph{inverts} the optimal multi-GPU placement topology on the exact same physical silicon (Figure~\ref{fig:arch} and Figure~\ref{fig:radv}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_architecture.pdf}
+\caption{Four-tier heterogeneous silicon mapping across Windows 11 (a) and Ubuntu 26.04 Mesa RADV (b) on identical hardware. Moving HDMI to Vega 8 unlocks $99.5\%$ ($4{,}077$\,MiB) of RX 6400 GDDR6, eliminating CPU MoE layers while inverting optimal placement from 82-split Hot-Spine (Windows) to 4-split Contiguous 100\%-GPU execution (Linux).}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Windows 11 Hidden Cliffs: WDDM Demotion, Vega 8 Wall, and DirectIO OOM}
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+    \item \textbf{Silent RX 6400 WDDM Demotion Cliff ($\approx\!2{,}100$\,MiB vs.\ $3{,}443$\,MiB Reported Free):} Although \texttt{VK\_EXT\_memory\_budget} reports $3{,}443$\,MiB free on \texttt{Vulkan0} (RX 6400), desktop processes (browser, Electron IDE, DWM compositor) hold $1{,}153$--$1{,}487$\,MiB of dedicated GDDR6. When \texttt{llama-bench} loaded \texttt{Nanbeige4.3-3B} ($2{,}261$\,MiB weights + KV = $2{,}684$\,MiB), WDDM silently capped dedicated residency at $1{,}924$\,MiB and demoted $\approx\!358$\,MiB over PCIe 3.0 x4 ($\approx\!3.5$\,GB/s), collapsing generation \textbf{$8.4\times$} ($24.57 \rightarrow 2.91$\,tok/s on \texttt{Nanbeige4.2-3B}; $3.81$\,tok/s on \texttt{4.3-3B}) with zero warning from \texttt{llama.cpp}. On 55.5B \texttt{Qwen4}, $2{,}040$\,MiB total stayed completely spill-free ($449.1$\,MiB WDDM shared, sustaining $10.58$--$10.74$\,tok/s at 1.46K context), whereas $2{,}203$\,MiB spilled to $840.2$\,MiB shared and halved filled-context decode to $5.28$\,tok/s.
+    \item \textbf{Vega 8 Hard Allocation Wall ($\approx\!7{,}880$\,MiB vs.\ $8{,}473$\,MiB Reported Free):} Empirically, \texttt{vk::Device::\allowbreak{}allocateMemory} throws \texttt{ErrorOutOf\allowbreak{}DeviceMemory} once total \texttt{Vulkan1} buffers cross $7{,}844$--$7{,}889$\,MiB (e.g., \texttt{Muse-Glimmer} at $7{,}797$\,MiB model + $91.8$\,MiB KV/compute OOMed on the next 66\,KiB allocation). Maintaining \texttt{Vulkan1} $\le\!7{,}450$\,MiB eliminates OOMs while preserving host RAM headroom.
+    \item \textbf{DirectIO (\texttt{-lm dio}) Host-Pinning Trap on 16\,GB Dual-GPU Hosts:} While \texttt{-lm dio} accelerates sequential loads on high-RAM machines, on a 16\,GB dual-GPU Windows host it pins $1{,}827$\,MiB in \texttt{Vulkan\_Host} staging buffers alongside Vega 8's $7.2$\,GiB shared DDR4 allocation, causing immediate load-time OOM. Using \texttt{--ple -lzm on -lm mmap} streams the $10.73$\,GiB NVMe Engram lazily with zero OOM and negligible decode penalty.
+    \item \textbf{Regex Tensor-Override Split Explosion:} Offloading 5 dense layers of \texttt{Muse-Glimmer} via \texttt{-ot "blk\textbackslash{}.4[4-8]\textbackslash{}.=CPU"} left their KV caches on \texttt{Vulkan1}, exploding the \texttt{ggml\_backend\_sched} graph from \textbf{3 splits $\rightarrow$ 193 splits}; using contiguous \texttt{-ngl} kept weights and KV co-located.
+\end{enumerate}
+
+\subsection{Headless RX 6400 Unlock and the Linux Mesa RADV Multi-Split Law}
+Physically moving the HDMI cable to the motherboard's Vega 8 port and booting Ubuntu 26.04 LTS immediately expanded unobstructed RX 6400 GDDR6 from $\approx\!2{,}100$\,MiB to \textbf{$4{,}077$\,MiB ($99.5\%$ of physical 4\,GB)}, doubling our 3B baseline on RX 6400 from $10.5 \rightarrow 24.80$\,tok/s (\texttt{llama-server}) and $26.10 \pm 0.02$\,tok/s (\texttt{llama-bench}, $300.3$\,tok/s \texttt{pp512}).
+
+However, porting Windows' winning 66-split \emph{Hot-Spine} layout (\texttt{Qwen4} dense spine on RX 6400, routed experts on Vega 8) directly to Linux collapsed decode from $11.20 \rightarrow 4.82$\,tok/s! Systematic ablation across RADV environment flags and split counts (Table~\ref{tab:radv}, Figure~\ref{fig:radv}a) uncovered a fundamental driver divergence:
+
+\begin{findingbox}{Systems Law 1 --- Linux Mesa RADV Multi-Split Penalty ($\approx\!2.0$\,ms/split) \& Placement Inversion}
+Unlike Windows AMDVLK (where 82-split Hot-Spine runs at $11.20$\,tok/s, matching 11-split Hybrid at $11.12$\,tok/s), Linux Mesa RADV incurs \textbf{$\approx\!2.0$\,ms per cross-GPU graph split} ($3$--$4$\,splits = $12.20$\,tok/s; $18$\,splits = $6.78$\,tok/s; $66$\,splits = $4.84$\,tok/s). Neither \texttt{GGML\_VK\_DISABLE\_HOST\_VISIBLE\_VIDMEM=1} ($4.84$\,tok/s), \texttt{GGML\_VK\_ALLOW\_GRAPHICS\_QUEUE=1} ($3.76$\,tok/s), nor \texttt{GGML\_VK\_DISABLE\_ASYNC=1} ($4.72$\,tok/s) mitigates this barrier. Consequently, optimal heterogeneous placement \emph{inverts across operating systems}: Windows favors fine-grained Hot-Spine splitting under a $2.1$\,GiB WDDM ceiling, whereas Linux favors low-split contiguous 100\%-GPU placement under a $4.08$\,GiB unobstructed ceiling.
+\end{findingbox}
+
+\begin{table}[t]
+\centering
+\caption{Linux Mesa RADV split ablation and 100\%-GPU scaling on 55.5B \texttt{Qwen4-35B-A3B} (all with 20.5B NVMe Engram, \texttt{q8\_0} KV, 0 CPU MoE layers except Windows baseline). Anchoring \texttt{\^{}output\textbackslash{}.weight\$} prevents matching \texttt{attn\_output.weight} (which caused 18 splits).}
+\label{tab:radv}
+\small
+\setlength{\tabcolsep}{3.6pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+\textbf{Configuration (\texttt{Qwen4-35B-A3B}, 55.5B)} & \textbf{Ctx} & \textbf{Splits} & \textbf{RX VRAM/GTT} & \textbf{Free RAM} & \textbf{Code / Prose} & \textbf{1.46K pp / tg} & \textbf{1.46K Wall} \\
+\midrule
+\textit{Win Champion (\texttt{IQ1\_M}, 5 CPU + CRF=12)} & \textit{8K} & \textit{82} & \textit{WDDM safe} & --- & \textit{9.73 / 11.12} & \textit{25.94 / 10.72} & \textit{68.14\,s} \\
+\midrule
+Lx \texttt{IQ1\_M} Hot-Spine (8 RX + 32 V8, default) & 8K & 66 & $3{,}635 / 305$ & $5{,}912$\,M & $4.82 / 4.84$ & $42.70 / 4.80$ & $60.83$\,s \\
+Lx \texttt{IQ1\_M} Hot-Spine (\texttt{ALLOW\_GFX\_QUEUE=1}) & 8K & 66 & $3{,}635 / 305$ & $6{,}724$\,M & $3.76 / 3.76$ & $41.60 / 3.75$ & $69.18$\,s \\
+Lx \texttt{IQ1\_M} Contig 13 RX + unanchored \texttt{output} & 8K & 18 & $3{,}813 / 298$ & $6{,}590$\,M & $6.78 / 6.60$ & $46.80 / 6.77$ & $50.16$\,s \\
+Lx \texttt{IQ1\_M} Contig 15 RX + 25 V8 (\textbf{RX spill!}) & 8K & 3 & $4{,}070 / \mathbf{562}$ & $6{,}393$\,M & $4.70 / 4.71$ & $35.85 / 4.58$ & $68.64$\,s \\
+Lx \texttt{IQ1\_M} Contig 14 RX + 26 V8 (\texttt{-ub 128}) & 8K & 3 & $3{,}759 / 106$ & $6{,}969$\,M & $12.06 / 12.06$ & $51.50 / 11.65$ & $39.41$\,s \\
+Lx \texttt{IQ1\_M} 13 RX + \texttt{\^{}out\$} + 27 V8 (\texttt{-lm dio}) & 8K & 4 & $3{,}775 / 298$ & $6{,}484$\,M & $12.15 / 12.12$ & $56.87 / 11.96$ & $36.45$\,s \\
+\rowcolor{RowHi}
+\textbf{Lx \texttt{IQ1\_M} 13 RX + \texttt{\^{}out\$} + 27 V8 (\texttt{-ub 256})} & \textbf{8K} & \textbf{4} & $3{,}796 / 305$ & $\mathbf{6{,}557}$\,M & $\mathbf{12.20 / 12.19}$ & $\mathbf{75.76} / 11.82$ & $\mathbf{30.17}$\,s \\
+Lx \texttt{IQ1\_M} 13 RX + \texttt{\^{}out\$} + 27 V8 (\texttt{-b/ub 512}) & 8K & 4 & $3{,}842 / 316$ & $6{,}522$\,M & $11.99 / 11.95$ & $\mathbf{75.87} / 11.53$ & $30.40$\,s \\
+Lx \texttt{IQ1\_M} 13 RX + \texttt{\^{}out\$} + 27 V8 (\texttt{-ub 256}) & 16K & 4 & $3{,}829 / 305$ & $6{,}304$\,M & $10.84 / 11.11$ & $63.53 / 11.39$ & $34.27$\,s \\
+\rowcolor{RowHi}
+\textbf{Lx \texttt{IQ1\_M} 12 RX + \texttt{\^{}out\$} + 28 V8 (\texttt{-ub 256})} & \textbf{32K} & \textbf{4} & $3{,}639 / 305$ & $\mathbf{6{,}003}$\,M & $\mathbf{11.85 / 11.89}$ & $\mathbf{74.25} / 11.33$ & $\mathbf{31.11}$\,s \\
+Lx \texttt{IQ2\_XXS} 12 RX + \texttt{\^{}out\$} + 28 V8 (\texttt{-ub 128}) & 8K & 4 & $3{,}710 / 357$ & $5{,}668$\,M & $\mathbf{11.65} / 11.34$ & $54.46 / 11.12$ & $38.38$\,s \\
+\rowcolor{RowHi}
+\textbf{Lx \texttt{IQ2\_XXS} 12 RX + \texttt{\^{}out\$} + 28 V8 (\texttt{-ub 256})} & \textbf{16K} & \textbf{4} & $3{,}764 / 365$ & $5{,}296$\,M & $11.28 / 11.28$ & $\mathbf{61.84} / 10.89$ & $\mathbf{35.42}$\,s \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_radv_splits_and_wddm.pdf}
+\caption{(a) Cross-GPU split scaling on 55.5B \texttt{Qwen4}: Linux Mesa RADV exhibits a sharp $\approx\!2.0$\,ms/split penalty whereas Windows AMDVLK remains flat to 82 splits; crossing RX 6400's $4{,}070$\,MiB ceiling triggers a $61\%$ GTT spill collapse. (b) Microbatch tuning (\texttt{-ub 256}) and 100\%-GPU scaling to 32K context.}
+\label{fig:radv}
+\end{figure}
+
+Table~\ref{tab:radv} and Figure~\ref{fig:radv}b highlight two additional Linux-specific wins: (i) raising microbatch size \texttt{-ub 128 $\rightarrow$ 256} lifts 1.46K prefill by \textbf{$+33.2\%$} ($56.87 \rightarrow 75.76$\,tok/s) and slashes total filled-1K wall time to \textbf{$30.17$\,s} (\textbf{$2.26\times$ faster} than Windows' $68.14$\,s), while \texttt{-ub 512} plateaus ($75.87$\,tok/s) with slightly slower decode; and (ii) because 30/40 \texttt{Qwen4} layers use constant-memory $O(1)$ GDN state, shifting just 1 layer from RX 6400 to Vega 8 ($13 \rightarrow 12$\,RX) gives RX 6400 $\approx\!245$\,MiB of KV breathing room, allowing \textbf{32,768-token 100\%-GPU context} to run \emph{faster} than 13-RX 16K ($11.89$\,tok/s decode, $74.25$\,tok/s prefill, $6.00$\,GiB free RAM).
+
+\subsection{Linux Vega 8 TTM/GTT Swap Cliff and \texttt{systemd-oomd} Kernel Blindness}
+On Linux, Vega 8's shared GPU memory (GTT) is capped by \texttt{ttm.pages\_limit} ($50\%$ of OS RAM = $6{,}690$\,MiB) on top of $1{,}535$\,MiB usable UMA VRAM. Empirically, keeping Vega 8 model weights \textbf{$\le\!7{,}140$\,MiB} stays 100\% swap-free ($4.88$--$6.56$\,GiB free RAM); crossing $7{,}281$\,MiB pushes TTM/shmem into swap thrashing during compute warmup. Crucially, because kernel \texttt{amdgpu} TTM pages are \emph{not} charged to the user process's cgroup RSS, Ubuntu's \texttt{systemd-oomd} (triggering when \texttt{user@1000.service} exceeds \texttt{some\_avg60 > 50\%} for 20\,s) mistakenly kills the highest-RSS desktop process (\texttt{gnome-shell} or IDE) instead of \texttt{llama-server}! We eliminated desktop disruption permanently by launching every inference process inside \texttt{systemd-run --user --scope -p Slice=background.slice -p ManagedOOMMemoryPressure=kill -p ManagedOOMSwap=kill} with \texttt{oom\_score\_adj=900} and a 1-second watchdog (\texttt{MEM-GUARD}) monitoring \texttt{MemAvailable}, swap, and \texttt{/proc/pressure/memory}.

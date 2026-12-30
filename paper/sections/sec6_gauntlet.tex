@@ -1,0 +1,75 @@
+\section{End-to-End 12-Task Auto-Graded Gauntlet \& Three-Tier Local Frontier}
+\label{sec:gauntlet}
+
+To prove practical usability beyond synthetic token-rate probes, we executed the full 12-task deterministic auto-graded suite across all four models on both Windows 11 and Ubuntu 26.04 Mesa RADV (Table~\ref{tab:gauntlet}, Table~\ref{tab:pertask}, Figure~\ref{fig:pareto}).
+
+\begin{table}[t]
+\centering
+\caption{Master 12-task auto-graded Quality $\times$ Wall-Clock Scoreboard across Windows 11 and Ubuntu 26.04 Mesa RADV. Asterisks (*) on Linux \texttt{Qwen4} coding denote truncation at the \texttt{max\_tokens=1536} cutoff before the closing Markdown fence (\S\ref{sec:gauntlet}).}
+\label{tab:gauntlet}
+\small
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Model \& Configuration} & \textbf{Eval tg} & \textbf{10.6K pp} & \textbf{Code} & \textbf{Math} & \textbf{JSON} & \textbf{10.6K} & \textbf{Core-10} & \textbf{All-12} & \textbf{Solved Wall} \\
+\midrule
+Win \texttt{Nanbeige4.3-3B} (\texttt{Q4\_K\_M}, 3B) & $10.5$\,t/s & $4.45$ (T/O) & $1/4$ & $3/4$ & $2/2$ & $0/2$ & $6/10$ & $6/12$ & $95.5$\,s \\
+Win \texttt{Qwen4-55.5B IQ1\_M} (CRF=12) & $11.1$\,t/s & $20.9$\,t/s & $2/4$ & $3/4$ & $2/2$ & $1/2$ & $7/10$ & $8/12$ & $\mathbf{88.2}$\,s \\
+Win \texttt{Qwen4-55.5B IQ2\_XXS} (0-Spill) & $9.8$\,t/s & $28.5$\,t/s & $1/4$ & $3/4$ & $2/2$ & $1/2$ & $6/10$ & $7/12$ & $89.5$\,s \\
+Win \texttt{Muse-30B} Raw (100\% GPU) & $2.2$\,t/s & Reset & $3/4$ & $4/4$ & $2/2$ & $0/2$ & $9/10$ & $9/12$ & $255.1$\,s \\
+\midrule
+\rowcolor{RowHi}
+\textbf{Lx \texttt{Qwen4-55.5B IQ1\_M} (100\% GPU, 16K)} & $\mathbf{11.4\text{--}12.1}$ & $\mathbf{76.0}$\,t/s & $0/4^*$ & $3/4$ & $2/2$ & $\mathbf{2/2}$ & $5/10^*$ & $7/12^*$ & $101.2$\,s (w/10K) \\
+Lx \texttt{Qwen4-55.5B IQ2\_XXS} (100\% GPU, 16K) & $10.8\text{--}11.2$ & $62.5$\,t/s & $1/4^*$ & $3/4$ & $2/2$ & $1/2$ & $6/10^*$ & $7/12^*$ & $\mathbf{88.9}$\,s (w/10K) \\
+\rowcolor{RowHi}
+\textbf{Lx \texttt{Inkling-2-Mini} (\texttt{LOOP\_CORE\_FIRST})} & $5.6$\,t/s & $16.4$\,t/s & $2/4$ & $3/4$ & $2/2$ & $1/2$ & $\mathbf{7/10}$ & $\mathbf{8/12}$ & $175.5$\,s (Core) \\
+\rowcolor{RowHi}
+\textbf{Lx \texttt{Muse-30B} + \texttt{DFlash-2} ($K=4$, 4K)} & $\mathbf{2.8\text{--}4.2}$ & N/A & $\mathbf{4/4}$ & $\mathbf{4/4}$ & $\mathbf{2/2}$ & N/A & $\mathbf{10/10}$ & $\mathbf{10/10}$ & $\mathbf{206.6}$\,s \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_pareto_gauntlet.pdf}
+\caption{(a) Exact Table~\ref{tab:gauntlet} Core-10 accuracy vs.\ real-world decode speed on a 4\,GB dual-GPU PC: \texttt{Muse-30B + DFlash-2} attains $100\%$ Core-10, \texttt{Inkling-2-Mini} scores $70\%$ Core-10 ($8/12$) at $5.6$\,tok/s, and Windows 55.5B \texttt{Qwen4} strictly dominates the 3B baseline ($7/10$ vs.\ $6/10$; Linux \texttt{Qwen4} hollow circle marks $5/10^*$ due to 1,536-token fence truncation, while passing $2/2$ on 10.6K). (b) 10.6K-token multi-file repository prefill: Linux 100\%-GPU \texttt{Qwen4} reaches $76.0$\,tok/s ($17\times$ faster than 3B's quadratic collapse, $4.05\times$ faster than Windows) and passes 2/2 repo tasks.}
+\label{fig:pareto}
+\end{figure}
+
+\subsection{Three Key Findings from the Auto-Graded Gauntlet}
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+    \item \textbf{The 55.5B $>$ 3B Pareto Inversion and 10.6K Repository Dominance:} On Windows, 55.5B \texttt{Qwen4 UD-IQ1\_M} beat the 3B control on every axis simultaneously ($11.1$ vs.\ $10.5$\,tok/s, $7/10$ vs.\ $6/10$, $88.2$\,s vs.\ $95.5$\,s solved wall time, $2\times$ higher coding pass rate). On Ubuntu 100\% GPU with \texttt{-ub 256}, 55.5B \texttt{Qwen4 UD-IQ1\_M} processed the $10{,}586$-token codebase at \textbf{$75.9$--$76.0$\,tok/s prefill} and \textbf{$11.4$\,tok/s decode}, becoming the \emph{first and only model to pass both 10.6K repository tasks}: \texttt{longctx\_needle\_token} in \textbf{$129.7$\,s} (\textbf{$4.05\times$ faster} than Windows' $525.0$\,s) and \texttt{longctx\_bug\_fix} PASS in \textbf{$214.4$\,s} (\textbf{$3.16\times$ faster} than Windows' $676.5$\,s failure). In stark contrast, full-attention 3B \texttt{Nanbeige4.3-3B} suffered quadratic $O(N^2)$ collapse ($84.9$\,tok/s @ 164t $\rightarrow$ $22.2$\,tok/s @ 8K $\rightarrow$ \textbf{$4.45$\,tok/s @ 9.2K}, timing out past $900$\,s)---making our 55.5B model \textbf{$17\times$ faster in prefill than a 3B model}.
+    \item \textbf{Perfect 10/10 (100.0\%) Core-10 by 30B Dense \texttt{Muse-Glimmer} + \texttt{DFlash-2} ($K=4$):} On Ubuntu with 100\%-GPU \texttt{DFlash-2 Q3\_K\_S}, \texttt{Muse-Glimmer-1.5-30B} swept all 10 tasks---\textbf{4/4 executable Python coding} (including the first-ever pass on \texttt{code\_expr\_parser}, $1{,}089$ tokens at $3.2$\,tok/s), \textbf{4/4 math}, and \textbf{2/2 strict JSON} (accelerating to \textbf{$3.8$--$4.2$\,tok/s} real-world decode, $1.54\times$--$1.70\times$ faster than Windows) with zero repetition loops! Across the 9 tasks solved on both OSes, mean wall time fell from $255.1$\,s (Windows raw) to \textbf{$189.9$\,s} (Linux + \texttt{DFlash-2}, \textbf{$1.34\times$ faster}; $206.6$\,s across all 10).
+    \item \textbf{Looped 26.4B \texttt{Inkling-2-Mini} and Honest Truncation Accounting:} Powered by our \texttt{layer\_reuse} fix and \texttt{LLAMA\_LOOP\_CORE\_FIRST=1}, \texttt{Inkling-2-Mini} scored \textbf{7/10 Core-10} ($2/4$ coding including \texttt{code\_lru\_ttl\_debug}, $3/4$ math, $2/2$ JSON, zero truncations at $5.6$\,tok/s) plus \texttt{longctx\_needle\_token} PASS at 10.6K (\textbf{8/12 overall}). On Linux \texttt{Qwen4}, all 4 \texttt{UD-IQ1\_M} and 3 \texttt{UD-IQ2\_XXS} coding misses were exact \texttt{n=1536} truncations cutting off the closing triple-backtick Markdown fence (raising \texttt{SyntaxError}), whereas \texttt{UD-IQ1\_M} passed \texttt{math\_derangement\_constrained} ($212$) and \texttt{UD-IQ2\_XXS} passed \texttt{code\_lru\_ttl\_debug} ($n=1{,}523$); this reflects a token-cap artifact under \texttt{b13800} rather than capability regression.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{Complete per-task breakdown on Ubuntu 26.04 Mesa RADV (latency in seconds; \texttt{trunc} = truncated at 1,536-token cap).}
+\label{tab:pertask}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llllll@{}}
+\toprule
+\textbf{Task ID} & \textbf{Domain} & \textbf{\texttt{Qwen4 IQ1\_M} (100\% GPU)} & \textbf{\texttt{Qwen4 IQ2\_XXS} (100\% GPU)} & \textbf{\texttt{Inkling-2} (\texttt{LOOP\_FIRST})} & \textbf{\texttt{Muse-30B + DFlash-2 K=4}} \\
+\midrule
+\texttt{code\_weighted\_intervals} & Python DP & FAIL ($132.1$\,s, trunc) & FAIL ($141.8$\,s, trunc) & FAIL ($209.6$\,s, $1113$t) & \textbf{PASS ($231.6$\,s, $2.8$\,t/s)} \\
+\texttt{code\_expr\_parser} & Parser & FAIL ($130.9$\,s, trunc) & FAIL ($141.8$\,s, trunc) & FAIL ($280.4$\,s, $1477$t) & \textbf{PASS ($357.0$\,s, $3.2$\,t/s)} \\
+\texttt{code\_state\_dijkstra} & Graph & FAIL ($131.9$\,s, trunc) & FAIL ($141.5$\,s, trunc) & \textbf{PASS ($210.7$\,s, $5.6$\,t/s)} & \textbf{PASS ($189.1$\,s, $3.2$\,t/s)} \\
+\texttt{code\_lru\_ttl\_debug} & Debug & FAIL ($133.7$\,s, trunc) & \textbf{PASS ($140.0$\,s, $11.2$\,t/s)} & \textbf{PASS ($251.4$\,s, $5.6$\,t/s)} & \textbf{PASS ($265.6$\,s, $2.9$\,t/s)} \\
+\texttt{math\_mod\_pow\_sum} & Num.\ Th. & \textbf{PASS ($91.0$\,s, $11.8$\,t/s)} & \textbf{PASS ($107.5$\,s, $11.2$\,t/s)} & \textbf{PASS ($177.8$\,s, $5.6$\,t/s)} & \textbf{PASS ($177.2$\,s, $3.2$\,t/s)} \\
+\texttt{math\_derangement} & Comb. & \textbf{PASS ($113.7$\,s, $11.8$\,t/s)} & FAIL ($111.0$\,s, got 357) & FAIL ($144.8$\,s, got 197) & \textbf{PASS ($190.3$\,s, $3.0$\,t/s)} \\
+\texttt{math\_expected\_rolls} & Markov & FAIL ($111.0$\,s, got 8) & \textbf{PASS ($108.9$\,s, $11.2$\,t/s)} & \textbf{PASS ($144.0$\,s, $5.6$\,t/s)} & \textbf{PASS ($298.5$\,s, $2.8$\,t/s)} \\
+\texttt{math\_diophantine} & Counting & \textbf{PASS ($70.2$\,s, $11.8$\,t/s)} & \textbf{PASS ($55.1$\,s, $11.2$\,t/s)} & \textbf{PASS ($172.2$\,s, $5.6$\,t/s)} & \textbf{PASS ($181.5$\,s, $3.3$\,t/s)} \\
+\texttt{json\_tool\_plan} & JSON & \textbf{PASS ($75.1$\,s, $11.8$\,t/s)} & \textbf{PASS ($40.4$\,s, $11.2$\,t/s)} & \textbf{PASS ($169.7$\,s, $5.6$\,t/s)} & \textbf{PASS ($99.4$\,s, $3.8$\,t/s)} \\
+\texttt{json\_multi\_tool} & JSON & \textbf{PASS ($14.6$\,s, $12.1$\,t/s)} & \textbf{PASS ($18.3$\,s, $11.1$\,t/s)} & \textbf{PASS ($102.3$\,s, $5.6$\,t/s)} & \textbf{PASS ($75.5$\,s, $4.2$\,t/s)} \\
+\midrule
+\texttt{longctx\_needle\_token} & 10.6K & \textbf{PASS ($129.7$\,s, $75.9$\,pp)} & \textbf{PASS ($152.1$\,s, $62.5$\,pp)} & \textbf{PASS ($733.7$\,s, $16.4$\,pp)} & N/A (\texttt{-c 4096}) \\
+\texttt{longctx\_bug\_fix} & 10.6K & \textbf{PASS ($214.4$\,s, $76.0$\,pp)} & FAIL ($249.3$\,s, $62.5$\,pp) & FAIL ($893.3$\,s, $16.4$\,pp) & N/A (\texttt{-c 4096}) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}

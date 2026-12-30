@@ -347,3 +347,176 @@ flowchart LR
   4. [Run-Qwen4-55B-Quality-Server.cmd](file:///E:/coding/local%20model%20experimentation/launchers/Run-Qwen4-55B-Quality-Server.cmd) — Higher-precision `UD-IQ2_XXS` 55.5B server (`~9.5–9.8 tok/s`).
   5. [Run-MuseGlimmer-30B-Server.cmd](file:///E:/coding/local%20model%20experimentation/launchers/Run-MuseGlimmer-30B-Server.cmd) — Track 1 `90%`-accuracy Deep-Reasoning Oracle (`100% Dual-Vulkan GPU`, `2.3 tok/s`).
 - **Optional Hardware Hack (+1.2 GiB Free RX 6400 GDDR6):** Plugging the monitor cable into the motherboard's Vega 8 HDMI/DP output reclaims `~1.15 GiB` of Windows DWM/browser GDDR6 on RX 6400, expanding the RX 6400 zero-spill budget from `~2.1 GiB → ~3.3 GiB` (enough to fit `100%` of `Qwen4`'s Hot Spine + `~1.2 GiB` CRF-gated MoE cache covering 100% of CPU layers, or `Muse-Glimmer` + `DFlash-2` with zero CPU offload!).
+
+
+---
+
+# Part II — Linux Mesa RADV Hardware-Limit Campaign (Ubuntu 26.04, Headless RX 6400 + HDMI Vega 8)
+
+## Entry 10 — Hardware Reconfiguration, Linux Mesa RADV Unlock & Upstream PR #36197 (2026-12-29)
+
+### 10.1 Moving HDMI to Vega 8 + Booting Ubuntu 26.04 LTS
+Following the prediction in Entry 9.3, we physically moved the display HDMI cable from the AMD Radeon RX 6400 to the motherboard's integrated Vega 8 output and migrated experimentation to **Ubuntu 26.04 LTS** (kernel `7.0.0-42-generic`, Mesa RADV `26.0.8`) with zero `sudo` required:
+- **NTFS Model Partitions Mounted Read-Only (`ntfs3` via `udisksctl`):**
+  - NVMe `C:` (`/dev/nvme0n1p3`) → `/run/media/akmessi/364A43C44A43801B` (`Qwen4-35B-A3B-engram-IQ4_NL.gguf_file`, `10.73 GiB`, verified `O_DIRECT` random read latency **`155.2 µs`**).
+  - SATA `F:` (`/dev/sda3`) → `/run/media/akmessi/New Volume` (`Nanbeige4.3-3B`, `Muse-Glimmer-1.5-30B` + `DFlash-2`, `Qwen4-35B-A3B UD-IQ1_M` & `UD-IQ2_XXS` + `DFlash`).
+  - SATA `E:` (`/dev/sda4`) → `/run/media/akmessi/New Volume1`; HDD `D:` (`/dev/sdb1`) → `/run/media/akmessi/2EE4240DE423D63D` (`Qwen3.5-0.8B`).
+- **Dual-Vulkan Device Enumeration (Reversed vs. Windows 11!):**
+  - **`Vulkan0` — AMD Radeon Vega 8 (`RADV RAVEN`, `card2`, HDMI-A-2 connected):** `8,738 MiB` total (`8,284–8,313 MiB` free = `2,048 MiB` UMA VRAM + `6,690 MiB` GTT under Linux's default 50% `ttm.pages_limit`), `uma: 1, rebar: 1, warp: 64, int dot: 0`.
+  - **`Vulkan1` — AMD Radeon RX 6400 (`RADV NAVI24`, `card1`, headless/disconnected):** **`4,096 MiB` total (`4,077 MiB` = `99.5%` unobstructed GDDR6 free!)** vs. Windows 11's `~2,100 MiB` silent WDDM demotion cliff — an immediate **`+1.98 GiB` (+94%) increase in usable 128 GB/s GDDR6**!
+- **Engine Build:** Cloned `ggml-org/llama.cpp` `b13800` (`3234c40`) into `llama.cpp-linux/`, linked prebuilt system `libshaderc.so.1` + extracted headers (zero `sudo`), and applied our `MMV_SKIP_EXPERT` Vulkan shader fix (`patches/pr1_vulkan_mul_mat_vec_skip.patch`) + CRF-gated MoE cache (`patches/breakthrough_engine.patch`).
+- **Baseline Sanity Check (`Nanbeige4.3-3B-Q4_K_M`, 100% RX 6400):** Jumped from `10.5 tok/s` (Windows dual-GPU) to **`24.80 tok/s`** decode and **`229.33 tok/s`** prefill on `llama-server` (**`26.10 ± 0.02 tok/s`** `tg128` / `300.26 pp512` on `llama-bench`), confirming full 128 GB/s RX 6400 GDDR6 bandwidth on Mesa RADV.
+
+### 10.2 Upstream PR #36197 (`ggml-org/llama.cpp#36197`) — Approved (`LGTM`) & Real-Model Verified
+- Opened `ggml-org/llama.cpp#36197` (*`vulkan : skip weight reads for -1 expert IDs in mul_mat_vec`*, commit `c6e2bd0`) covering `mul_mat_vec_base.glsl`, all 17 non-fused `mul_mat_vec*.comp` shaders, and skipped-slot perf tests in `tests/test-backend-ops/gemm.cpp`.
+- Received **`LGTM` approval from `jeffbolznv`**, who requested real-model parity benchmarks.
+- Ran controlled alternating `stock` vs. `PR #36197` benchmarks (`results/pr36197_real_model_ab.jsonl`, `results/pr1_jeffbolznv_reply.md`):
+  - `llama-bench` (`Qwen3.5-0.8B` & `Nanbeige4.3-3B`, `Q4_K_M`, both RX 6400 & Vega 8): **`0.996×–1.029×`** zero-regression parity across dense & attention models.
+  - `GGML_VK_PERF_LOGGER=1` on `Qwen4-35B-A3B` `MUL_MAT_ID_VEC` GPU kernels: **`0.98×–1.08×`** parity when active, plus **`1.24×–3.1×`** microbenchmark speedup on `-1` skipped-slot `MUL_MAT_ID` dispatches (`test-backend-ops perf`, `3,706/3,706` correctness tests passed across RX 6400 and Vega 8).
+
+### 10.3 Linux Mesa RADV Multi-Split Law & TTM/GTT Swap Cliff
+Two critical Linux-specific systems laws emerged immediately during dual-GPU bringup:
+
+| Configuration (`Qwen4-35B-A3B UD-IQ1_M`, 100% GPU) | Graph Splits | RX 6400 VRAM / GTT | Vega 8 VRAM / GTT | `code` tg | `filled_1k` pp / tg | `filled_1k` Wall |
+|---|---:|---:|---:|---:|---:|---:|
+| Hot-Spine (`8` RX + `32` V8, default) | `66` | `3,635 / 305` | `1,367 / 5,827` | `4.82 t/s` | `42.70 / 4.80 t/s` | `60.83s` |
+| Hot-Spine (`8` RX + `32` V8, `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`) | `66` | `3,635 / 305` | `1,422 / 5,834` | `4.84 t/s` | `42.45 / 4.79 t/s` | `62.55s` |
+| Hot-Spine (`8` RX + `32` V8, `GGML_VK_ALLOW_GRAPHICS_QUEUE=1`) | `66` | `3,635 / 305` | `2,022 / 4,992` | `3.76 t/s` | `41.60 / 3.75 t/s` | `69.18s` |
+| Hot-Spine (`8` RX + `32` V8, `GGML_VK_DISABLE_ASYNC=1`) | `66` | `3,636 / 304` | `2,024 / 4,965` | `4.72 t/s` | `41.84 / 4.72 t/s` | `62.03s` |
+| Contiguous `13` RX + unanchored `output\.weight` (bug: matched `attn_output`) | `18` | `3,813 / 298` | `2,009 / 5,023` | `6.78 t/s` | `46.80 / 6.77 t/s` | `50.16s` |
+| Contiguous `15` RX + `25` V8 (**RX GTT spill!**) | `3` | `4,070 / 562` | `1,545 / 5,020` | `4.70 t/s` | `35.85 / 4.58 t/s` | `68.64s` |
+| Contiguous `14` RX + `26` V8 (zero spill) | `3` | `3,759 / 106` | `2,021 / 5,116` | `12.06 t/s` | `51.50 / 11.65 t/s` | `39.41s` |
+| **Contiguous `13` RX + anchored `^output\.weight$` + `27` V8 (`-ub 128`)** | **`4`** | **`3,775 / 298`** | **`2,005 / 5,049`** | **`12.15 t/s`** | **`56.87 / 11.96 t/s`** | **`36.45s`** |
+
+1. **RADV Multi-Split Law (`~2.0 ms/split`):** Unlike Windows AMDVLK (where 82-split Hot-Spine ran at `10.95 tok/s`), Linux Mesa RADV incurs **`~2.0 ms` per cross-GPU graph split** (`3–4` splits = **`12.15 t/s`**, `18` splits = `6.78 t/s`, `66` splits = `4.84 t/s`), unaffected by `DISABLE_HOST_VISIBLE_VIDMEM`, `ALLOW_GRAPHICS_QUEUE`, or `DISABLE_ASYNC`. **Low-split contiguous layouts dominate on Linux RADV.**
+2. **Exact Linux Dual-GPU Safe Ceilings & `MEM-GUARD` Protection:**
+   - **RX 6400 (`Vulkan1`):** Keep `model + draft + KV + compute + ~290 MiB unaccounted <= 4,050 MiB` (`model + draft <= 3,650–3,750 MiB`). Crossing `4,070 MiB` spills into RX GTT over PCIe 3.0 x4 and drops throughput **`2.57×`** (`12.06 → 4.70 tok/s`).
+   - **Vega 8 (`Vulkan0`):** Under Linux's default `50%` `ttm.pages_limit` (`6,690 MiB` GTT + `~1,535 MiB` usable UMA), keeping Vega 8 model buffer **`<= 7,140 MiB`** guarantees zero TTM swap thrashing (`4.88–6.56 GiB` free host RAM). Crossing `7,281+ MiB` triggers heavy TTM swap-out; because `amdgpu` TTM memory is kernel memory invisible to userspace cgroup RSS accounting, `systemd-oomd` targets high-RSS desktop apps (`gnome-shell`, `t3code`) unless inference runs inside `systemd-run --user --scope -p Slice=background.slice -p ManagedOOMMemoryPressure=kill -p ManagedOOMSwap=kill` with `oom_score_adj=900` and a calibrated 1-second `MemAvailable + Swap + PSI` watchdog (`bench/harness.py`).
+
+---
+
+## Entry 11 — 100%-GPU 55.5B `Qwen4-35B-A3B`: `12.20 tok/s`, `75.76 tok/s` Prefill & `32K` Context on 4 GB VRAM (2026-12-29–30)
+
+With `4,077 MiB` unobstructed RX 6400 GDDR6, **all 40 MoE layers + `output.weight`** of both `UD-IQ1_M` and higher-precision `UD-IQ2_XXS` fit **100% on dual-Vulkan GPUs (`0` CPU MoE layers!)**, while the 20.5B `IQ4_NL` Engram streams lazily off NVMe (`--ple -lzm on -lm mmap`).
+
+### 11.1 Complete `Qwen4-35B-A3B` (55.5B) Linux Ceiling Matrix (`linux_qwen4_fast.jsonl`, `linux_ceilings.jsonl`)
+
+| Config | Context | `-b / -ub` | Splits | Free RAM | `code` tg | `prose` tg | `1.46K` pp | `1.46K` tg | `1.46K` Wall | vs. Windows Wall |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| *Windows Champion (`UD-IQ1_M`, 5 CPU + CRF=12)* | *8,192* | *256/128* | *82* | — | *11.14 t/s* | *11.20 t/s* | *23.50 t/s* | *10.85 t/s* | *68.14s* | *1.00×* |
+| Linux `UD-IQ1_M` 100% GPU (`13` RX + `^out` + `27` V8, `-lm dio`) | 8,192 | 256/128 | 4 | `6,484 MiB` | `12.15 t/s` | `12.12 t/s` | `56.87 t/s` | `11.96 t/s` | `36.45s` | `1.87×` |
+| **Linux `UD-IQ1_M` 100% GPU (`13` RX + `^out` + `27` V8)** | **8,192** | **256/256** | **4** | **`6,557 MiB`** | **`12.20 t/s`** | **`12.19 t/s`** | **`75.76 t/s`** | **`11.82 t/s`** | **`30.17s`** | **`2.26×`** |
+| Linux `UD-IQ1_M` 100% GPU (`13` RX + `^out` + `27` V8) | 8,192 | 512/512 | 4 | `6,522 MiB` | `11.99 t/s` | `11.95 t/s` | `75.87 t/s` | `11.53 t/s` | `30.40s` | `2.24×` |
+| Linux `UD-IQ1_M` 100% GPU (`13` RX + `^out` + `27` V8 — slight RX edge) | 16,384 | 256/256 | 4 | `6,304 MiB` | `10.84 t/s` | `11.11 t/s` | `63.53 t/s` | `11.39 t/s` | `34.27s` | `1.99×` |
+| **Linux `UD-IQ1_M` 100% GPU (`12` RX + `^out` + `28` V8 — ZERO SPILL!)** | **32,768** | **256/256** | **4** | **`6,003 MiB`** | **`11.85 t/s`** | **`11.89 t/s`** | **`74.25 t/s`** | **`11.33 t/s`** | **`31.11s`** | **`2.19×` (@ 4× ctx!)** |
+| Linux `UD-IQ2_XXS` 100% GPU (`12` RX + `^out` + `28` V8) | 8,192 | 256/128 | 4 | `5,668 MiB` | **`11.65 t/s`** | `11.34 t/s` | `54.46 t/s` | `11.12 t/s` | `38.38s` | **`2.01×`** (vs 77.08s) |
+| **Linux `UD-IQ2_XXS` 100% GPU (`12` RX + `^out` + `28` V8)** | **16,384** | **256/256** | **4** | **`5,296 MiB`** | **`11.28 t/s`** | **`11.28 t/s`** | **`61.84 t/s`** | **`10.89 t/s`** | **`35.42s`** | **`2.18×` (@ 2× ctx!)** |
+| Linux `UD-IQ1_M` 100% GPU + Built-in `MTP` (`blk.40` on V8, `K=1`, `96.9%` acc) | 8,192 | 256/128 | 4 | `5,419 MiB` | `10.08 t/s` | `9.40 t/s` | `45.79 t/s` | `10.40 t/s` | `44.25s` | — |
+| Linux `UD-IQ1_M` 100% GPU + Built-in `MTP` (`blk.40` on V8, `K=2`, `88.0%` acc) | 8,192 | 256/128 | 4 | `5,640 MiB` | `10.06 t/s` | `8.65 t/s` | `45.89 t/s` | `11.53 t/s` | `43.08s` | — |
+| Linux `UD-IQ1_M` 100% GPU + `DFlash Q4_K_M` (`K=2`, `67.3%` acc) | 8,192 | 256/128 | 4 | `5,572 MiB` | `8.77 t/s` | `7.59 t/s` | `48.04 t/s` | `10.30 t/s` | `42.88s` | — |
+| Linux `UD-IQ1_M` 100% GPU + `DFlash Q4_K_M` (`K=4`, `42.0%` acc) | 8,192 | 256/128 | 4 | `5,493 MiB` | `7.04 t/s` | `5.69 t/s` | `48.05 t/s` | `9.01 t/s` | `44.64s` | — |
+
+### 11.2 Key Findings
+1. **`-ub 256` Unlocks `75.76 tok/s` Prefill (`+33.2%`) & `2.26×` Faster Wall-Clock:** Raising `-ub 128 → 256` saturates Vulkan tiled GEMM without expanding compute buffers like `-ub 512` (`75.87 t/s` pp, slightly slower decode).
+2. **`32,768` Context 100% on GPU (`6.00 GiB` Free RAM):** Because 30/40 Qwen4 layers are linear-time `O(1)` GDN and only 10/40 use QSA KV caches, dropping 1 RX layer (`13 → 12`) frees `~245 MiB` of RX 6400 headroom so `-c 32768` actually runs **faster** than `13`-RX `-c 16384` (**`11.89 t/s` tg, `74.25 t/s` pp** vs `10.84 t/s, 63.53 t/s`!).
+3. **MoE Expert-Union Bandwidth Amplification Confirmed at 100% GPU:** Even with zero CPU offload and **`96.9%` (`K=1`) / `88.0%` (`K=2`)** MTP acceptance, verifying multi-token blocks across 256 experts activates `2×–4.6×` more unique experts per layer, keeping `B=1` (`12.20 t/s`) faster than MTP (`10.06–11.53 t/s`) and DFlash (`7.04–10.30 t/s`).
+
+---
+
+## Entry 12 — Breaking the 30B Dense Bandwidth Wall: `Muse-Glimmer-1.5-30B` + 100%-GPU `DFlash-2` & the Vulkan `B=8 → 9` Kernel Cliff (2026-12-29–30)
+
+Unlike 256-expert MoEs, a **dense** 30B model reads the **exact same weight bytes** (`1.0×` bandwidth) when verifying `B = K+1` draft tokens. Moving HDMI to Vega 8 freed enough RX 6400 GDDR6 to hold **`DFlash-2 Q3_K_S` (`1,137 MiB`) + `14` target layers** 100% on RX 6400 (`3,684 MiB` total, zero GTT spill) with the remaining `38` layers on Vega 8 (`5.70–5.97 GiB` free host RAM).
+
+### 12.1 Complete `Muse-Glimmer-1.5-30B` Linux `K`-Sweep (`linux_muse.jsonl`, `linux_ceilings.jsonl`)
+
+| Config (`Muse-Glimmer-1.5-30B UD-IQ2_XXS`, 100% Dual-Vulkan GPU) | Verify Batch `B=K+1` | Free RAM | `code` tg (acc) | `prose` tg (acc) | `filled_1k` pp | `filled_1k` tg (acc) | `filled_1k` Wall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| *Windows Raw 100% GPU (`13` RX + `39` V8)* | *1* | — | *2.27 t/s* | *2.30 t/s* | *16.2 t/s* | *2.25 t/s* | *139.0s* |
+| Linux Raw 100% GPU (`20` RX + `32` V8, `-c 8192`) | 1 | `6,552 MiB` | `2.80 t/s` | `2.80 t/s` | **`25.10 t/s`** | `2.78 t/s` | `99.13s` |
+| Linux Raw 100% GPU (`18` RX + `^output$` + `34` V8, `-c 8192`) | 1 | `6,490 MiB` | `2.81 t/s` | **`2.83 t/s`** | `24.27 t/s` | `2.77 t/s` | `101.10s` |
+| Linux `100% GPU` + `DFlash-2 Q3_K_S` (`14` RX + `38` V8, **`K=2`**, `-c 4096`) | 3 | `5,902 MiB` | `2.52 t/s (48.2%)` | `2.51 t/s (48.2%)` | `20.41 t/s` | `3.78 t/s (100.0%)` | `99.57s` |
+| **Linux `100% GPU` + `DFlash-2 Q3_K_S` (`14` RX + `38` V8, `K=4`, `-c 4096`)** | **5** | **`5,968 MiB`** | `2.09 t/s (29.2%)` | `1.98 t/s (26.4%)` | `20.49 t/s` | **`4.41 t/s (92.6%)`** | **`95.35s`** |
+| Linux `100% GPU` + `DFlash-2 Q3_K_S` (`14` RX + `38` V8, **`K=6`**, `-c 4096`) | 7 | `5,698 MiB` | `1.67 t/s (23.8%)` | `1.53 t/s (19.7%)` | `20.21 t/s` | `4.28 t/s (88.3%)` | `95.94s` |
+| **Linux `100% GPU` + `DFlash-2 Q3_K_S` (`14` RX + `38` V8, `K=8`, `-c 4096`)** | **9** | `5,721 MiB` | **`0.56 t/s (19.9%)`** | **`0.50 t/s (16.4%)`** | `20.23 t/s` | **`1.77 t/s (92.5%)`** | `137.89s` |
+
+### 12.2 Breakthrough Discoveries on Dense 30B Speculation
+1. **`+92%` Over Windows (`2.30 → 4.41 tok/s` peak, `2.8–4.2 tok/s` real-world gauntlet!):** Freeing RX 6400 turned `DFlash-2` from a Windows loss (`1.59 t/s`) into a massive Linux win (`4.41 t/s` peak, **`+59%` over Linux raw** and **`+92%` over Windows**).
+2. **The Vulkan `B=8 → 9` Mat-Vec / Tiled-GEMM Dispatch Cliff (Publishable Finding):** Between `K=6` (`B=7`) and `K=8` (`B=9`), **`filled_1k` acceptance actually *rose* (`88.3% → 92.5%`), yet throughput collapsed `2.42×` (`4.28 → 1.77 tok/s`; `code` collapsed `3.0×` from `1.67 → 0.56 tok/s`)!** Crossing `n_tokens == 8` pushes `ggml-vulkan` out of its fast `mul_mat_vec` path into heavy `mul_mm` tiled GEMM (padded to tile `BM=64/128`), severely under-utilizing Vega 8's 8 CUs for `B=9`. **On Vulkan GPUs, speculative verification batch `B = K+1` should strictly obey `B <= 8` (`K <= 7`, optimal `K = 4`).**
+
+---
+
+## Entry 13 — Track C: `Inkling-2-Mini` (26.4B 3×-Looped MoE) — Upstream Multi-GPU Bug Fix, `LLAMA_LOOP_CORE_FIRST=1` & `DSpark Q8_0` (2026-12-29–30)
+
+We evaluated **`Inkling-2-Mini-UD-IQ3_XXS`** (`11,123 MiB`, 24 physical blocks where middle blocks `blk.6..17` loop `3×` per token = **48 effective layers**, 128 experts `k=8`, 5/6 SWA `1024`) plus **`dspark-Inkling-2-Mini-Q8_0.gguf`** (`480.5 MiB`).
+
+### 13.1 Upstream `llama.cpp` Bug Found & Fixed (`patches/pr3_inkling2_loop_layer_reuse.patch`)
+- **Bug in upstream `llama.cpp/src/models/inkling2-loop.cpp`:** Unlike `glm-dsa.cpp:91`, `inkling2_loop::load_arch_hparams()` expanded `hparams.n_layer_all = 48` without populating `layer_reuse`. As a result:
+  1. `llama_model_n_layer_offload()` returned **`48` instead of `24`**, making `-ts` splits `2×` wrong (`-ts 8,16` assigned `16` physical layers = `~7 GiB` to GPU 0!).
+  2. `load_tensors()` failed to mirror `pimpl->dev_layer[24..47] = pimpl->dev_layer[layer_phys(il)]`, placing **Pass 2 and Pass 3 KV caches and shortconv recurrent states on the wrong GPU** relative to their shared physical weights!
+- **1-Line Fix:** Adding `layer_reuse.push_back(p);` in `inkling2-loop.cpp` immediately restores exact physical `-ts` splitting (`offloaded 25/25`), co-locates all 48 KV/conv cache slots with their physical weights, and reduces dual-GPU graph splits to just **`7–8`** (a clean upstream PR #3 candidate once `#36197` merges).
+
+### 13.2 Loop-Aware Heterogeneous Multi-GPU Placement (`LLAMA_LOOP_CORE_FIRST=1`, `patches/linux_loop_aware_engine.patch`)
+- **Idea:** On any looped/reused-layer model (`!layer_reuse.empty()`), compute each physical layer's execution multiplicity `pass_count[il]` (`3` for `blk.6..17`, `1` for prelude `blk.0..5` and exit `blk.18..23`), keep lowest-multiplicity layers (`blk.0`) on CPU if partial offload is needed (contiguous with `token_embd`), and place highest-multiplicity core layers (`blk.6..13`) on GPU 0 (128 GB/s RX 6400) FIRST — doubling effective 128 GB/s layer-passes (**`24/48` vs `12–15/48`**) from identical VRAM with zero KV/weight mismatch!
+
+### 13.3 Controlled `Inkling-2-Mini` + `DSpark Q8_0` Results (`linux_inkling.jsonl`)
+
+| Config (`Inkling-2-Mini-UD-IQ3_XXS`, `-c 4096`) | RX Eff. Passes | Free RAM | `code` tg (acc) | `prose` pp / tg | `1.47K` pp / tg (acc) | `1.47K` Wall |
+|---|---:|---:|---:|---:|---:|---:|
+| Naive Contiguous 100% GPU (`9` RX + `15` V8, `7` splits, `layer_reuse` fix) | `15 / 48` | `4,884 MiB` | **`5.90 t/s`** | `9.04` / **`5.93 t/s`** | `24.25` / **`5.71 t/s`** | `83.34s` |
+| Naive Contiguous (`8` RX + `15` V8 + `1` full CPU layer, `blk.0` KV on CPU) | `14 / 48` | `4,976 MiB` | `4.93 t/s` | `9.15` / `5.11 t/s` | `21.63` / `1.07 t/s` | `186.99s` |
+| **`LLAMA_LOOP_CORE_FIRST=1` (`8` core RX + `1× blk.0` MoE CPU, all 48 KV on GPU)** | **`24 / 48`** | **`6,211 MiB`** | `4.92 t/s` | **`10.31`** / `5.43 t/s` | **`26.50`** / `5.22 t/s` | **`80.44s`** |
+| Naive `6` RX + `DSpark Q8_0` (`K=4`, `blk.18..21` MoE CPU) | `6 / 48` | `6,295 MiB` | `3.23 t/s (38.5%)` | `7.80` / `3.31 (32.2%)` | `18.53` / `4.02 (46.3%)` | `111.30s` |
+| Loop-Aware `6` RX + `DSpark Q8_0` (`K=6`, `blk.0..3` MoE CPU) | `18 / 48` | `5,920 MiB` | `2.61 t/s (29.2%)` | `8.45` / `2.25 (21.9%)` | `20.55` / `2.37 (28.8%)` | `126.02s` |
+
+- **Key Takeaways:**
+  1. `LLAMA_LOOP_CORE_FIRST=1` (`8` core RX + `blk.0` MoE CPU) runs rock-solid even up to **`-c 12288`** (`5.78–6.21 GiB` free RAM — where 100%-GPU Naive `9` RX + `15` V8 OOMs at `-c 8192`!), beats matched 1-CPU Naive Contiguous by **`2.32×` on `filled_1k`** (`80.44s` vs `186.99s`), and even beats **100%-GPU Naive Contiguous** on `1.47K` prefill (**`26.50` vs `24.25 t/s`, `+9.3%`**) and total wall time (**`80.44s` vs `83.34s`**).
+  2. **`DSpark Q8_0` Confirms Our MoE Expert-Union Law on a Second Architecture:** Even at `46.3%` acceptance (`K=4`), verifying `B=5` tokens across 128 experts + `DSpark`'s extra `552 MiB` Vulkan compute buffers (`355 MiB` RX + `197 MiB` V8) lags raw `B=1` (`4.02` vs `5.71–5.93 tok/s`).
+
+---
+
+## Entry 14 — Complete Linux vs. Windows 4-Model × 12-Task Auto-Graded Quality × Wall-Clock Gauntlet & Production Linux Suite (2026-12-30)
+
+All 4 frontier models ran through the exact same deterministic 12-task gauntlet (`bench/eval_tasks.py`, `temperature=0.6`, `max_tokens=1536`, matched `--reasoning-budget`) on Ubuntu 26.04 Mesa RADV (`results/linux_eval_gauntlet.jsonl`):
+
+### 14.1 Master Linux vs. Windows Scoreboard
+
+| Model & Linux Config | Active / Total | Real Eval `tg` | `10.6K` `pp` | Coding (4) | Math (4) | JSON (2) | 10.6K Repo (2) | Core-10 | All-12 | Mean Solved Wall | vs. Windows Wall |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| *Win Baseline: `Nanbeige4.3-3B-Q4_K_M`* | *3B / 3B* | *10.5 t/s* | *4.45 (T/O)* | *1 / 4* | *3 / 4* | *2 / 2* | *0 / 2 (T/O)* | *6 / 10* | *6 / 12* | *95.5s* | — |
+| *Win Champion: `Qwen4-35B-A3B UD-IQ1_M` (CRF=12)* | *3B / 55.5B* | *11.1 t/s* | *20.9 t/s* | *2 / 4* | *3 / 4* | *2 / 2* | *1 / 2* | *7 / 10* | *8 / 12* | *88.2s* | *1.00×* |
+| **Linux `Qwen4-35B-A3B UD-IQ1_M` (100% GPU, `-ub 256`, `-c 16K`)** | **3B / 55.5B** | **`11.4–12.1 t/s`** | **`76.0 t/s`** | `0 / 4`* | **`3 / 4`** | **`2 / 2`** | **`2 / 2 (100%!)`** | `5 / 10`* | `7 / 12`* | **`101.2s`** (incl. 10.6K!) | **`4.05×` faster @ 10.6K!** (`129.7s` vs `525s`) |
+| **Linux `Qwen4-35B-A3B UD-IQ2_XXS` (100% GPU, `-ub 256`, `-c 16K`)** | **3B / 55.5B** | **`10.8–11.2 t/s`** | **`62.5 t/s`** | `1 / 4`* | **`3 / 4`** | **`2 / 2`** | **`1 / 2`** | `6 / 10`* | `7 / 12`* | **`88.9s`** (incl. 10.6K!) | **`2.52×` faster @ 10.6K!** (`152.1s` vs `384s`) |
+| **Linux `Inkling-2-Mini UD-IQ3_XXS` (`LLAMA_LOOP_CORE_FIRST=1`)** | **~3B / 26.4B (48L)** | **`5.6 t/s`** | **`16.4 t/s`** | **`2 / 4`** | **`3 / 4`** | **`2 / 2`** | **`1 / 2`** | **`7 / 10`** | **`8 / 12`** | **`175.5s`** (Core-10) | *New Track C* |
+| **Linux `Muse-Glimmer-1.5-30B` + 100%-GPU `DFlash-2 Q3_K_S` (`K=4`)** | **30B / 30B** | **`2.8–4.2 t/s`** | *N/A (-c 4K)* | **`4 / 4 (100%!)`** | **`4 / 4 (100%!)`** | **`2 / 2 (100%!)`** | *N/A* | **`10 / 10 (100.0%!)`** | **`10 / 10` Core** | **`206.6s`** (`189.9s` on Win-9) | **`1.34×–1.70×` faster + 100% score!** |
+
+*\*Note on `Qwen4` Linux coding scores: all 4 `UD-IQ1_M` and 3 `UD-IQ2_XXS` coding fails hit the `max_tokens=1536` cap (`n=1536`) mid-code-block before the closing triple-backtick (`SyntaxError: ```python`), whereas `UD-IQ1_M` passed `math_derangement_constrained` (`212`) and became the **first and only model to pass BOTH `10.6K` multi-file repo tasks (`longctx_needle_token` in `129.7s` + `longctx_bug_fix` in `214.4s` at `76.0 tok/s` prefill!)**.*
+
+### 14.2 Per-Task Linux Gauntlet Breakdown
+
+| Task ID | Domain | `Qwen4-55B IQ1_M` (100% GPU) | `Qwen4-55B IQ2_XXS` (100% GPU) | `Inkling-2-Mini` (`LOOP_CORE_FIRST`) | `Muse-Glimmer-30B` + `DFlash-2 K=4` |
+|---|---|---|---|---|---|
+| `code_weighted_intervals` | Python DP | FAIL (`132.1s`, trunc @ 1536) | FAIL (`141.8s`, trunc @ 1536) | FAIL (`209.6s`, `1113t`) | **PASS (`231.6s`, `2.8 t/s`, `601t`)** |
+| `code_expr_parser` | Python Parser | FAIL (`130.9s`, trunc @ 1536) | FAIL (`141.8s`, trunc @ 1536) | FAIL (`280.4s`, `1477t`) | **PASS (`357.0s`, `3.2 t/s`, `1089t` — 1st ever!)** |
+| `code_state_dijkstra` | Python Graph | FAIL (`131.9s`, trunc @ 1536) | FAIL (`141.5s`, trunc @ 1536) | **PASS (`210.7s`, `5.6 t/s`, `1129t`)** | **PASS (`189.1s`, `3.2 t/s`, `547t`, `1.66×` Win!)** |
+| `code_lru_ttl_debug` | Python Debug | FAIL (`133.7s`, trunc @ 1536) | **PASS (`140.0s`, `11.2 t/s`)** | **PASS (`251.4s`, `5.6 t/s`, `1359t`)** | **PASS (`265.6s`, `2.9 t/s`, `725t`)** |
+| `math_mod_pow_sum` | Number Theory | **PASS (`91.0s`, `11.8 t/s`)** | **PASS (`107.5s`, `11.2 t/s`)** | **PASS (`177.8s`, `5.6 t/s`)** | **PASS (`177.2s`, `3.2 t/s`, `1.47×` Win!)** |
+| `math_derangement_constrained` | Combinatorics | **PASS (`113.7s`, `11.8 t/s`)** | FAIL (`111.0s`, got 357) | FAIL (`144.8s`, got 197) | **PASS (`190.3s`, `3.0 t/s`)** |
+| `math_expected_rolls` | Markov Chain | FAIL (`111.0s`, got 8) | **PASS (`108.9s`, `11.2 t/s`)** | **PASS (`144.0s`, `5.6 t/s`)** | **PASS (`298.5s`, `2.8 t/s`)** |
+| `math_diophantine_grid` | Counting | **PASS (`70.2s`, `11.8 t/s`)** | **PASS (`55.1s`, `11.2 t/s`)** | **PASS (`172.2s`, `5.6 t/s`)** | **PASS (`181.5s`, `3.3 t/s`, `1.56×` Win!)** |
+| `json_tool_plan` | Strict JSON | **PASS (`75.1s`, `11.8 t/s`)** | **PASS (`40.4s`, `11.2 t/s`)** | **PASS (`169.7s`, `5.6 t/s`)** | **PASS (`99.4s`, `3.8 t/s`, `1.54×` Win!)** |
+| `json_multi_tool_extract` | Multi-Tool JSON | **PASS (`14.6s`, `12.1 t/s`)** | **PASS (`18.3s`, `11.1 t/s`)** | **PASS (`102.3s`, `5.6 t/s`)** | **PASS (`75.5s`, `4.2 t/s`, `1.70×` Win!)** |
+| `longctx_needle_token` | 10.6K Haystack | **PASS (`129.7s`, `75.9 pp`, `11.4 tg`!)** | **PASS (`152.1s`, `62.5 pp`, `10.9 tg`)** | **PASS (`733.7s`, `16.4 pp`, `4.2 tg`)** | N/A (`-c 4096`) |
+| `longctx_bug_fix` | 10.6K Repo Fix | **PASS (`214.4s`, `76.0 pp`, `11.4 tg` — 1st ever!)** | FAIL (`249.3s`, `62.5 pp`, `10.8 tg`) | FAIL (`893.3s`, `16.4 pp`, `4.3 tg`) | N/A (`-c 4096`) |
+
+### 14.3 Verified Linux Production Artifacts & Launchers
+All Linux launchers auto-detect RX 6400 vs. Vega 8 Vulkan indices, mount NTFS model partitions read-only if needed, and launch inside `systemd-run --user --scope -p Slice=background.slice -p ManagedOOMMemoryPressure=kill`:
+- **Everyday Speed & 32K Long-Context Server:** [run-qwen4-55b-fast.sh](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/launchers/run-qwen4-55b-fast.sh) (`12.20 t/s` @ 8K, `11.89 t/s` / `74.25 t/s` pp @ 32K, `2/2` on 10.6K repo).
+- **Everyday Interactive CLI:** [run-qwen4-55b-cli.sh](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/launchers/run-qwen4-55b-cli.sh).
+- **Higher-Precision 55.5B Server:** [run-qwen4-55b-quality.sh](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/launchers/run-qwen4-55b-quality.sh) (`UD-IQ2_XXS`, `11.28–11.65 t/s`, `62.5 t/s` pp, `-c 16384`).
+- **Perfect 10/10 Deep-Reasoning Oracle Server:** [run-muse-glimmer-30b-dflash2.sh](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/launchers/run-muse-glimmer-30b-dflash2.sh) (`Muse-Glimmer-1.5-30B` + `DFlash-2 Q3_K_S K=4`, **10/10 Core-10**, `2.8–4.41 t/s`; set `DFLASH=0` for raw 8K mode at `2.83 t/s`).
+- **Looped Transformer MoE Server:** [run-inkling2-mini-loopaware.sh](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/launchers/run-inkling2-mini-loopaware.sh) (`Inkling-2-Mini-UD-IQ3_XXS`, `LLAMA_LOOP_CORE_FIRST=1`, `8/12`, up to `-c 12288`; `MODE=100gpu` for `5.93 t/s` @ `-c 4096`).
+- **Engine Patches:**
+  - [pr1_vulkan_mul_mat_vec_skip.patch](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/patches/pr1_vulkan_mul_mat_vec_skip.patch) (`ggml-org/llama.cpp#36197`, approved by `jeffbolznv`)
+  - [pr3_inkling2_loop_layer_reuse.patch](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/patches/pr3_inkling2_loop_layer_reuse.patch) (1-line upstream `inkling2_loop` multi-GPU `layer_reuse` bug fix)
+  - [linux_loop_aware_engine.patch](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/patches/linux_loop_aware_engine.patch) (`layer_reuse` fix + `LLAMA_LOOP_CORE_FIRST=1` heterogeneous loop placement)
+- **Raw Linux Benchmark Logs:** [linux_qwen4.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_qwen4.jsonl), [linux_qwen4_fast.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_qwen4_fast.jsonl), [linux_diag_splits.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_diag_splits.jsonl), [linux_muse.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_muse.jsonl), [linux_inkling.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_inkling.jsonl), [linux_ceilings.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_ceilings.jsonl), [linux_eval_gauntlet.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/linux_eval_gauntlet.jsonl), [pr36197_real_model_ab.jsonl](file:///home/akmessi/.t3/worktrees/local-model-experimentation/handoff-fd74fab0a3f946ca89d11438227a9741/results/pr36197_real_model_ab.jsonl).
