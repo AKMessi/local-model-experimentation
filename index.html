@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Local llama.cpp Chat UI</title>
+<style>
+  :root {
+    --bg: #0b0f19; --panel: #111827; --panel2: #1f2937; --border: #273244;
+    --text: #e5e7eb; --muted: #94a3b8; --accent: #3b82f6; --teal: #14b8a6;
+    --danger: #ef4444; --code-bg: #070b12;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; display: inline-block; }
+  .dot.ok { background: #22c55e; box-shadow: 0 0 8px #22c55e88; }
+  .dot.err { background: var(--danger); }
+  .controls { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .controls input[type="text"], .controls input[type="number"] {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px;
+  }
+  .controls input[type="text"] { width: 175px; }
+  .controls input[type="number"] { width: 64px; }
+  .controls label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  button.btn { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+  button.btn:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  #chat { flex: 1; overflow-y: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; max-width: 960px; width: 100%; margin: 0 auto; }
+  .msg { padding: 12px 15px; border-radius: 12px; line-height: 1.55; font-size: 14.5px; word-wrap: break-word; }
+  .msg.user { background: #1d4ed833; border: 1px solid #2563eb55; align-self: flex-end; max-width: 82%; white-space: pre-wrap; }
+  .msg.assistant { background: var(--panel); border: 1px solid var(--border); align-self: stretch; }
+  .think { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 12.5px; color: var(--muted); }
+  .think summary { cursor: pointer; font-weight: 600; color: #93c5fd; user-select: none; }
+  .think pre { margin: 8px 0 2px; white-space: pre-wrap; font-family: inherit; color: #94a3b8; }
+  .content p { margin: 0 0 8px; }
+  .content p:last-child { margin-bottom: 0; }
+  .content code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; color: #93c5fd; }
+  .codeblock { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; overflow: hidden; }
+  .codebar { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; background: #111827; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+  .codebar button { background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 2px 7px; font-size: 11px; cursor: pointer; }
+  .codebar button:hover { border-color: var(--teal); color: var(--teal); }
+  .codeblock pre { margin: 0; padding: 10px 12px; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.45; color: #e2e8f0; }
+  .meta { margin-top: 8px; padding-top: 6px; border-top: 1px solid #1e293b; font-size: 11.5px; color: var(--teal); display: flex; gap: 14px; flex-wrap: wrap; font-family: ui-monospace, Consolas, monospace; }
+  footer { background: var(--panel); border-top: 1px solid var(--border); padding: 10px 16px; }
+  .composer { max-width: 960px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  textarea { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit; resize: vertical; min-height: 46px; max-height: 220px; }
+  textarea:focus { outline: none; border-color: var(--accent); }
+  .composer button { height: 44px; padding: 0 18px; border-radius: 10px; font-size: 14px; }
+  .empty { text-align: center; color: var(--muted); margin: auto; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="statusDot" class="dot"></span> Local llama.cpp Chat</h1>
+  <div class="controls">
+    <label>API: <input id="apiUrl" type="text" /></label>
+    <label><input id="thinking" type="checkbox" checked /> Thinking</label>
+    <label>Temp: <input id="temp" type="number" step="0.1" min="0" max="2" value="0.6" /></label>
+    <label>Max tok: <input id="maxTok" type="number" step="128" min="64" max="16384" value="2048" /></label>
+    <button class="btn" id="clearBtn">Clear</button>
+  </div>
+</header>
+
+<main id="chat">
+  <div class="empty">Connected to local <code>llama-server</code>. Send a prompt below (Enter to send, Shift+Enter for newline).</div>
+</main>
+
+<footer>
+  <div class="composer">
+    <textarea id="prompt" rows="2" placeholder="Ask anything (coding, math, debugging, long docs)..."></textarea>
+    <button id="sendBtn" class="btn primary">Send</button>
+  </div>
+</footer>
+
+<script>
+const apiInput = document.getElementById("apiUrl");
+apiInput.value = (location.protocol === "file:" ? "http://127.0.0.1:8080" : location.origin);
+const statusDot = document.getElementById("statusDot");
+const chatEl = document.getElementById("chat");
+const promptEl = document.getElementById("prompt");
+const sendBtn = document.getElementById("sendBtn");
+const clearBtn = document.getElementById("clearBtn");
+const thinkEl = document.getElementById("thinking");
+const tempEl = document.getElementById("temp");
+const maxTokEl = document.getElementById("maxTok");
+
+let messages = [];
+let abortCtrl = null;
+
+function esc(s) {
+  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function renderMd(raw) {
+  const parts = raw.split(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g);
+  let html = "";
+  for (let i = 0; i < parts.length; i += 3) {
+    let txt = esc(parts[i] || "");
+    txt = txt.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    txt = txt.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    txt = txt.split(/\n{2,}/).map(p => p.trim() ? `<p>${p.replace(/\n/g, "<br>")}</p>` : "").join("");
+    html += txt;
+    if (i + 2 < parts.length) {
+      const lang = esc(parts[i + 1] || "code");
+      const code = parts[i + 2] || "";
+      const id = "c" + Math.random().toString(36).slice(2, 9);
+      html += `<div class="codeblock"><div class="codebar"><span>${lang}</span><button onclick="copyCode('${id}', this)">Copy</button></div><pre id="${id}">${esc(code)}</pre></div>`;
+    }
+  }
+  return html || "";
+}
+
+window.copyCode = (id, btn) => {
+  navigator.clipboard.writeText(document.getElementById(id).textContent);
+  btn.textContent = "Copied!";
+  setTimeout(() => btn.textContent = "Copy", 1200);
+};
+
+async function ping() {
+  try {
+    const r = await fetch(apiInput.value.replace(/\/$/, "") + "/health");
+    statusDot.className = "dot " + (r.ok ? "ok" : "err");
+  } catch { statusDot.className = "dot err"; }
+}
+ping();
+setInterval(ping, 8000);
+apiInput.addEventListener("change", ping);
+
+clearBtn.onclick = () => {
+  if (abortCtrl) abortCtrl.abort();
+  messages = [];
+  chatEl.innerHTML = `<div class="empty">Chat cleared. Ready for your next prompt.</div>`;
+};
+
+async function send() {
+  if (abortCtrl) { abortCtrl.abort(); return; }
+  const text = promptEl.value.trim();
+  if (!text) return;
+  if (messages.length === 0) chatEl.innerHTML = "";
+  messages.push({ role: "user", content: text });
+  promptEl.value = "";
+
+  const uDiv = document.createElement("div");
+  uDiv.className = "msg user";
+  uDiv.textContent = text;
+  chatEl.appendChild(uDiv);
+
+  const aDiv = document.createElement("div");
+  aDiv.className = "msg assistant";
+  const thinkBox = document.createElement("details");
+  thinkBox.className = "think";
+  thinkBox.style.display = "none";
+  thinkBox.innerHTML = `<summary>Reasoning</summary><pre></pre>`;
+  const thinkPre = thinkBox.querySelector("pre");
+  const contentDiv = document.createElement("div");
+  contentDiv.className = "content";
+  const metaDiv = document.createElement("div");
+  metaDiv.className = "meta";
+  metaDiv.textContent = "Waiting for first token...";
+  aDiv.append(thinkBox, contentDiv, metaDiv);
+  chatEl.appendChild(aDiv);
+  chatEl.scrollTop = chatEl.scrollHeight;
+
+  abortCtrl = new AbortController();
+  sendBtn.textContent = "Stop";
+  sendBtn.className = "btn danger";
+
+  let fullContent = "", fullReason = "", tokCount = 0;
+  let tStart = performance.now(), tFirst = null, finalTimings = null;
+
+  try {
+    const res = await fetch(apiInput.value.replace(/\/$/, "") + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: abortCtrl.signal,
+      body: JSON.stringify({
+        model: "local",
+        messages,
+        stream: true,
+        temperature: parseFloat(tempEl.value) || 0.6,
+        max_tokens: parseInt(maxTokEl.value, 10) || 2048,
+        chat_template_kwargs: { enable_thinking: thinkEl.checked }
+      })
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status + ": " + await res.text());
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        let obj;
+        try { obj = JSON.parse(payload); } catch { continue; }
+        if (obj.timings) finalTimings = obj.timings;
+        const delta = obj.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (delta.reasoning_content) {
+          if (!tFirst) tFirst = performance.now();
+          tokCount++;
+          thinkBox.style.display = "block";
+          fullReason += delta.reasoning_content;
+          thinkPre.textContent = fullReason;
+        }
+        if (delta.content) {
+          if (!tFirst) tFirst = performance.now();
+          tokCount++;
+          fullContent += delta.content;
+          contentDiv.innerHTML = renderMd(fullContent);
+        }
+        if (tFirst) {
+          const dt = Math.max(0.05, (performance.now() - tFirst) / 1000);
+          metaDiv.textContent = `Streaming... ~${(tokCount / dt).toFixed(2)} tok/s (${tokCount} chunks)`;
+        }
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
+    }
+    messages.push({ role: "assistant", content: fullContent });
+    if (finalTimings) {
+      const pp = (finalTimings.prompt_per_second || 0).toFixed(2);
+      const tg = (finalTimings.predicted_per_second || 0).toFixed(2);
+      metaDiv.textContent = `Prefill: ${pp} tok/s (${finalTimings.prompt_n || 0}t)  |  Decode: ${tg} tok/s (${finalTimings.predicted_n || 0}t)  |  Wall: ${((performance.now()-tStart)/1000).toFixed(1)}s`;
+    } else if (tFirst) {
+      const dt = Math.max(0.05, (performance.now() - tFirst) / 1000);
+      metaDiv.textContent = `Decode: ~${(tokCount / dt).toFixed(2)} tok/s  |  Wall: ${((performance.now()-tStart)/1000).toFixed(1)}s`;
+    }
+  } catch (e) {
+    if (e.name === "AbortError") {
+      metaDiv.textContent += " [Stopped]";
+      if (fullContent) messages.push({ role: "assistant", content: fullContent });
+    } else {
+      contentDiv.innerHTML = `<p style="color:#f87171">Error: ${esc(e.message)}</p>`;
+      metaDiv.textContent = "Failed";
+    }
+  } finally {
+    abortCtrl = null;
+    sendBtn.textContent = "Send";
+    sendBtn.className = "btn primary";
+    promptEl.focus();
+  }
+}
+
+sendBtn.onclick = send;
+promptEl.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+</script>
+</body>
+</html>
